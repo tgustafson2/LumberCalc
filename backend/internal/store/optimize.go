@@ -166,7 +166,7 @@ func (in OptimizeInput) Solve(ctx context.Context) (Solution, error) {
 		out = append(out, GroupPlan{
 			Section: g.section,
 			plan:    plan,
-			pieces:  req.pieces,
+			cuts:    req.cuts,
 			stock:   req.stock,
 		})
 	}
@@ -177,8 +177,8 @@ type GroupPlan struct {
 	Section SectionKey
 
 	plan solver.Plan
-	// pieces[i] is the piece id of demand i.
-	pieces []string
+	// cuts[i] is demand i.
+	cuts []Cut
 	// stock[i] is the material and length of stock i.
 	stock []stockLine
 }
@@ -187,8 +187,8 @@ type BoardCut struct {
 	Material MaterialID
 	Length   solver.Length
 	Count    int
-	// Pieces lists piece ids in saw order.
-	Pieces   []string
+	// Cuts lists the parts in saw order.
+	Cuts     []Cut
 	Leftover solver.Leftover
 }
 
@@ -196,16 +196,16 @@ func (g GroupPlan) Boards() []BoardCut {
 	raw := g.plan.Boards()
 	boards := make([]BoardCut, len(raw))
 	for i, b := range raw {
-		pieces := make([]string, len(b.Cuts))
-		for j, cut := range b.Cuts {
-			pieces[j] = g.pieces[cut]
+		cuts := make([]Cut, len(b.Cuts))
+		for j, demand := range b.Cuts {
+			cuts[j] = g.cuts[demand]
 		}
 		line := g.stock[b.Stock]
 		boards[i] = BoardCut{
 			Material: line.material,
 			Length:   line.length,
 			Count:    b.Count,
-			Pieces:   pieces,
+			Cuts:     cuts,
 			Leftover: b.Leftover,
 		}
 	}

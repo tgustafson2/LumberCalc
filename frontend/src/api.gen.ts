@@ -416,7 +416,7 @@ export interface components {
             continuity: components["schemas"]["DesignContinuity"];
             transform: components["schemas"]["DesignTransform"];
         };
-        /** @description One flag per local axis. True means that axis stays one board. False means the solver may splice. */
+        /** @description One flag per local axis of the piece, before rotationDeg. Local x is the length axis. lengthIn measures local x. When x is true, the length is one demand from one board. When x is false, the optimizer can cut the length from more than one board. v1 reads x only. v1 stores y and z and does not read them. The material sets the thickness and the width. */
         DesignContinuity: {
             x: boolean;
             y: boolean;
@@ -428,6 +428,7 @@ export interface components {
             /** @description Euler angles in degrees, applied in X, then Y, then Z order. */
             rotationDeg: number[];
         };
+        /** @description A connection with the same pieceAId and pieceBId is the splice joint of that piece. A piece has at most one splice joint. For each splice in that piece, the optimizer adds the joint wasteIn once. The optimizer adds no splice waste when x is true. The optimizer adds no splice waste when the length fits on one stock board. v1 does not read wasteIn when pieceAId and pieceBId name two different pieces. */
         DesignConnection: {
             id: string;
             pieceAId: components["schemas"]["DocumentUuid"];
@@ -436,7 +437,7 @@ export interface components {
             joinType: "butt" | "lap" | "fastener";
             faceA: string;
             faceB: string;
-            /** @description Exact inches. The numeric value stays exact. An exponent form can come back as a plain decimal. */
+            /** @description Exact inches. The numeric value stays exact. An exponent form can come back as a plain decimal. On a splice joint, one splice uses this length of board. */
             wasteIn: number;
         };
         /**

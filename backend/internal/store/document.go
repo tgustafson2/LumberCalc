@@ -311,10 +311,20 @@ func parseDocument(raw []byte) (Document, error) {
 		}
 		doc.pieces[i] = p
 	}
+	splices := map[string]int{}
 	for i, rawConnection := range connectionVals {
 		c, err := parseConnection(rawConnection, i, seen)
 		if err != nil {
 			return Document{}, err
+		}
+		if c.pieceA == c.pieceB {
+			if first, ok := splices[c.pieceA]; ok {
+				return Document{}, &DocumentError{
+					Pointer: "/connections/" + strconv.Itoa(i),
+					Problem: "duplicates the splice joint /connections/" + strconv.Itoa(first),
+				}
+			}
+			splices[c.pieceA] = i
 		}
 		doc.connections[i] = c
 	}

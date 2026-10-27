@@ -196,8 +196,8 @@ func TestSolveGroupsByCrossSection(t *testing.T) {
 	if board.Length.String() != "96" || board.Count != 1 {
 		t.Fatalf("2x4 board length %s count %d", board.Length, board.Count)
 	}
-	if counts := pieceIDCounts(boards); counts[pieceA] != 1 || counts[pieceB] != 1 || len(board.Pieces) != 2 {
-		t.Fatalf("2x4 pieces = %v", board.Pieces)
+	if counts := pieceIDCounts(boards); counts[pieceA] != 1 || counts[pieceB] != 1 || len(board.Cuts) != 2 {
+		t.Fatalf("2x4 cuts = %v", board.Cuts)
 	}
 
 	eight := groupBySection(t, nominal, "2x8")
@@ -252,6 +252,60 @@ func TestSolveSeparatesRoughCut(t *testing.T) {
 	if counts[roughID] != 1 || counts[dressedID] != 1 || len(counts) != 2 {
 		t.Fatalf("nominal pieces = %v", counts)
 	}
+}
+
+func TestSolveSplicesOnlyASpliceableLength(t *testing.T) {
+	pool := dbtest.Migrated(t)
+	s := store.New(pool)
+	ctx := context.Background()
+	owner := testUser(t, s, "user_optimize_splice")
+	listed, err := s.ListMaterials(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twoByFour := systemMaterial(t, listed, "2x4")
+	createPrice(t, s, owner, twoByFour.ID, "96", "800")
+	createPrice(t, s, owner, twoByFour.ID, "120", "1100")
+
+	spliced := saveDocument(t, s, owner, "Spliced", spliceBeam(t, twoByFour.ID.String(), false))
+	g := groupBySection(t, solveBasis(t, s, owner, spliced.ID, "nominal"), "2x4")
+	if g.Cost() != 1600 {
+		t.Fatalf("cost = %d, want 1600", g.Cost())
+	}
+	bought := map[string]int{}
+	for _, b := range g.Boards() {
+		bought[b.Length.String()] += b.Count
+	}
+	if len(bought) != 1 || bought["96"] != 2 {
+		t.Fatalf("boards = %v, want two 96 in boards", bought)
+	}
+
+	continuous := saveDocument(t, s, owner, "Continuous", spliceBeam(t, twoByFour.ID.String(), true))
+	off := solver.Length{}
+	in, err := s.GetOptimizeInput(ctx, owner, continuous.ID, store.FlagChoice{Kerf: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var infeasible *solver.InfeasibleError
+	if _, err := in.Solve(ctx); !errors.As(err, &infeasible) {
+		t.Fatalf("err = %v, want *solver.InfeasibleError", err)
+	}
+}
+
+func spliceBeam(t *testing.T, materialID string, continuous bool) store.Document {
+	t.Helper()
+	const id = "00000000-0000-4000-8000-000000000101"
+	raw := fmt.Sprintf(`{"schemaVersion":1,"units":"in",
+		"pieces":[{"id":"%[1]s","name":"beam","materialId":"%[2]s","lengthIn":168,
+			"continuity":{"x":%[3]t,"y":false,"z":false},
+			"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}}],
+		"connections":[{"id":"splice-1","pieceAId":"%[1]s","pieceBId":"%[1]s",
+			"joinType":"lap","faceA":"end","faceB":"end","wasteIn":6}]}`, id, materialID, continuous)
+	var doc store.Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }
 
 func systemMaterial(t *testing.T, rows []store.Material, name string) store.Material {
@@ -350,8 +404,8 @@ func groupBySection(t *testing.T, sol store.Solution, key string) store.GroupPla
 func pieceIDCounts(boards []store.BoardCut) map[string]int {
 	counts := map[string]int{}
 	for _, board := range boards {
-		for _, id := range board.Pieces {
-			counts[id]++
+		for _, cut := range board.Cuts {
+			counts[cut.Piece]++
 		}
 	}
 	return counts
