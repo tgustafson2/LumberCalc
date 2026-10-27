@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -65,6 +66,9 @@ type OptimizeInput struct {
 	Version  int32
 	Document Document
 	Flags    OptimizeFlags
+
+	materials map[MaterialID]Material
+	prices    []Price
 }
 
 func (s *Store) GetOptimizeInput(ctx context.Context, owner UserID, id DesignID, choice FlagChoice) (OptimizeInput, error) {
@@ -90,13 +94,127 @@ func (s *Store) GetOptimizeInput(ctx context.Context, owner UserID, id DesignID,
 	if err != nil {
 		return OptimizeInput{}, err
 	}
+	visible, err := s.ListMaterials(ctx, owner)
+	if err != nil {
+		return OptimizeInput{}, err
+	}
+	materials, err := namedMaterials(visible, doc.materialIDs())
+	if err != nil {
+		return OptimizeInput{}, err
+	}
+	prices, err := s.ListPrices(ctx, owner)
+	if err != nil {
+		return OptimizeInput{}, err
+	}
 	return OptimizeInput{
-		Design:   summary.ID,
-		Version:  summary.Version,
-		Document: doc,
-		Flags:    choice.over(defaults),
+		Design:    summary.ID,
+		Version:   summary.Version,
+		Document:  doc,
+		Flags:     choice.over(defaults),
+		materials: materials,
+		prices:    prices,
 	}, nil
 }
+
+func namedMaterials(visible []Material, ids []MaterialID) (map[MaterialID]Material, error) {
+	byID := make(map[MaterialID]Material, len(visible))
+	for _, m := range visible {
+		byID[m.ID] = m
+	}
+	named := make(map[MaterialID]Material, len(ids))
+	for _, id := range ids {
+		m, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrMaterialUnusable, id)
+		}
+		named[id] = m
+	}
+	return named, nil
+}
+
+// groupBudget is not zero because a zero budget gives each demand its own board.
+const groupBudget = time.Second
+
+type Solution struct {
+	Groups []GroupPlan
+}
+
+func (in OptimizeInput) Solve(ctx context.Context) (Solution, error) {
+	if in.Flags.Basis() == (DimensionBasis{}) {
+		return Solution{}, ErrBadDimensionBasis
+	}
+	groups, err := groupPieces(in.Document, in.Flags.Basis(), in.materials)
+	if err != nil {
+		return Solution{}, err
+	}
+	out := make([]GroupPlan, 0, len(groups))
+	for _, g := range groups {
+		if err := ctx.Err(); err != nil {
+			return Solution{}, err
+		}
+		req, err := g.request(in.Document, in.prices, in.Flags.Kerf())
+		if err != nil {
+			return Solution{}, err
+		}
+		plan, err := solver.Solve(ctx, req.req)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return Solution{}, ctxErr
+			}
+			return Solution{}, fmt.Errorf("group %s: %w", g.section, err)
+		}
+		out = append(out, GroupPlan{
+			Section: g.section,
+			plan:    plan,
+			pieces:  req.pieces,
+			stock:   req.stock,
+		})
+	}
+	return Solution{Groups: out}, nil
+}
+
+type GroupPlan struct {
+	Section SectionKey
+
+	plan solver.Plan
+	// pieces[i] is the piece id of demand i.
+	pieces []string
+	// stock[i] is the material and length of stock i.
+	stock []stockLine
+}
+
+type BoardCut struct {
+	Material MaterialID
+	Length   solver.Length
+	Count    int
+	// Pieces lists piece ids in saw order.
+	Pieces   []string
+	Leftover solver.Leftover
+}
+
+func (g GroupPlan) Boards() []BoardCut {
+	raw := g.plan.Boards()
+	boards := make([]BoardCut, len(raw))
+	for i, b := range raw {
+		pieces := make([]string, len(b.Cuts))
+		for j, cut := range b.Cuts {
+			pieces[j] = g.pieces[cut]
+		}
+		line := g.stock[b.Stock]
+		boards[i] = BoardCut{
+			Material: line.material,
+			Length:   line.length,
+			Count:    b.Count,
+			Pieces:   pieces,
+			Leftover: b.Leftover,
+		}
+	}
+	return boards
+}
+
+func (g GroupPlan) Cost() solver.Cents    { return g.plan.Cost() }
+func (g GroupPlan) Waste() solver.Length  { return g.plan.Waste() }
+func (g GroupPlan) Status() solver.Status { return g.plan.Status() }
 
 func settingsFlags(row q.GetUserSettingsRow) (OptimizeFlags, error) {
 	var kerf solver.Length

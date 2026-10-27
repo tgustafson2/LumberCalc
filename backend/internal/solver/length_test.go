@@ -31,6 +31,27 @@ func TestParseLengthRoundTrips(t *testing.T) {
 	}
 }
 
+func TestLengthCmp(t *testing.T) {
+	a := mustLength(t, "1.50")
+	b := mustLength(t, "1.5")
+	c := mustLength(t, "1.75")
+	if a.Cmp(b) != 0 {
+		t.Fatalf("1.50 Cmp 1.5 = %d, want 0", a.Cmp(b))
+	}
+	if a.Cmp(c) >= 0 || c.Cmp(a) <= 0 {
+		t.Fatalf("1.5 Cmp 1.75 = %d", a.Cmp(c))
+	}
+}
+
+func mustLength(t *testing.T, token string) solver.Length {
+	t.Helper()
+	length, err := solver.ParseLength(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return length
+}
+
 func TestParseLengthRejects(t *testing.T) {
 	for _, in := range []string{
 		"-1", "-0", "", "1/2", "0.0000001", "1 2", "abc", "01",

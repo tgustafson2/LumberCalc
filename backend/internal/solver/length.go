@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"cmp"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -64,3 +65,8 @@ func (l Length) String() string {
 
 // IsZero reports whether the length is zero inches.
 func (l Length) IsZero() bool { return l.micro == 0 }
+
+// Cmp reports the order of two lengths. Equal tokens such as 1.5 and 1.50 compare equal.
+func (l Length) Cmp(other Length) int {
+	return cmp.Compare(l.micro, other.micro)
+}
