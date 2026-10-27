@@ -2,6 +2,7 @@ package solver_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"lumbercalc/backend/internal/solver"
@@ -50,6 +51,106 @@ func mustLength(t *testing.T, token string) solver.Length {
 		t.Fatal(err)
 	}
 	return length
+}
+
+const maxLength = "9223372036854.775807"
+
+func TestLengthAdd(t *testing.T) {
+	for _, tc := range []struct {
+		a, b, want string
+		ok         bool
+	}{
+		{"96", "6", "102", true},
+		{"0", "0", "0", true},
+		{"0.000001", "1.5", "1.500001", true},
+		{maxLength, "0", maxLength, true},
+		{maxLength, "0.000001", "0", false},
+	} {
+		got, ok := mustLength(t, tc.a).Add(mustLength(t, tc.b))
+		if ok != tc.ok || (ok && got.String() != tc.want) {
+			t.Errorf("%s Add %s = %s, %t, want %s, %t", tc.a, tc.b, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestLengthSub(t *testing.T) {
+	for _, tc := range []struct {
+		a, b, want string
+		ok         bool
+	}{
+		{"174", "6", "168", true},
+		{"87", "87", "0", true},
+		{"1.5", "0.000001", "1.499999", true},
+		{"6", "6.000001", "0", false},
+		{"0", "1", "0", false},
+	} {
+		got, ok := mustLength(t, tc.a).Sub(mustLength(t, tc.b))
+		if ok != tc.ok || (ok && got.String() != tc.want) {
+			t.Errorf("%s Sub %s = %s, %t, want %s, %t", tc.a, tc.b, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestLengthTimes(t *testing.T) {
+	for _, tc := range []struct {
+		a    string
+		n    int64
+		want string
+		ok   bool
+	}{
+		{"6", 2, "12", true},
+		{"6", 0, "0", true},
+		{"0.25", 3, "0.75", true},
+		{maxLength, 1, maxLength, true},
+		{maxLength, 2, "0", false},
+		{"6", -1, "0", false},
+	} {
+		got, ok := mustLength(t, tc.a).Times(tc.n)
+		if ok != tc.ok || (ok && got.String() != tc.want) {
+			t.Errorf("%s Times %d = %s, %t, want %s, %t", tc.a, tc.n, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestLengthCeilDiv(t *testing.T) {
+	for _, tc := range []struct {
+		a, step string
+		want    int64
+	}{
+		{"48", "114", 1},
+		{"180", "114", 2},
+		{"228", "114", 2},
+		{"228.000001", "114", 3},
+		{"0", "1", 0},
+	} {
+		if got := mustLength(t, tc.a).CeilDiv(mustLength(t, tc.step)); got != tc.want {
+			t.Errorf("%s CeilDiv %s = %d, want %d", tc.a, tc.step, got, tc.want)
+		}
+	}
+}
+
+func TestLengthSplit(t *testing.T) {
+	for _, tc := range []struct {
+		a    string
+		n    int
+		want []string
+	}{
+		{"174", 2, []string{"87", "87"}},
+		{"312", 3, []string{"104", "104", "104"}},
+		{"101", 2, []string{"50.5", "50.5"}},
+		{"112", 3, []string{"37.333334", "37.333333", "37.333333"}},
+		{"0.000005", 3, []string{"0.000002", "0.000002", "0.000001"}},
+		{"96", 1, []string{"96"}},
+	} {
+		parts := mustLength(t, tc.a).Split(tc.n)
+		got := make([]string, len(parts))
+		for i, p := range parts {
+			got[i] = p.String()
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s Split %d = %v, want %v", tc.a, tc.n, got, tc.want)
+		}
+	}
 }
 
 func TestParseLengthRejects(t *testing.T) {

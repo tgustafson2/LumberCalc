@@ -49,6 +49,11 @@ func TestDocumentRejects(t *testing.T) {
 			in:   documentWithConnection(pieceID, otherID),
 			want: store.DocumentError{Pointer: "/connections/0/pieceBId", Problem: "names no piece"},
 		},
+		{
+			name: "second splice joint on one piece",
+			in:   documentWithTwoSpliceJoints(pieceID),
+			want: store.DocumentError{Pointer: "/connections/1", Problem: "duplicates the splice joint /connections/0"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,6 +176,19 @@ func documentWithConnection(pieceID, otherID string) string {
 			"faceB": "end",
 			"wasteIn": 0
 		}]
+	}`
+}
+
+func documentWithTwoSpliceJoints(pieceID string) string {
+	joint := func(id string) string {
+		return `{"id": "` + id + `", "pieceAId": "` + pieceID + `", "pieceBId": "` + pieceID + `",
+			"joinType": "lap", "faceA": "end", "faceB": "end", "wasteIn": 6}`
+	}
+	return `{
+		"schemaVersion": 1,
+		"units": "in",
+		"pieces": [` + onePiece(pieceID) + `],
+		"connections": [` + joint("splice-1") + `,` + joint("splice-2") + `]
 	}`
 }
 

@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"slices"
-	"strconv"
 
 	"lumbercalc/backend/internal/solver"
 )
@@ -107,9 +106,9 @@ type stockLine struct {
 }
 
 type groupRequest struct {
-	req    solver.Request
-	pieces []string
-	stock  []stockLine
+	req   solver.Request
+	cuts  []Cut
+	stock []stockLine
 }
 
 type priceOffer struct {
@@ -119,21 +118,6 @@ type priceOffer struct {
 }
 
 func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupRequest, error) {
-	pieces := make([]string, len(g.pieces))
-	demands := make([]solver.Demand, len(g.pieces))
-	for i, index := range g.pieces {
-		p := doc.pieces[index]
-		length, err := solver.ParseLength(string(p.lengthIn))
-		if err != nil {
-			return groupRequest{}, &DocumentError{
-				Pointer: "/pieces/" + strconv.Itoa(index) + "/lengthIn",
-				Problem: "is not a length in whole microinches",
-			}
-		}
-		pieces[i] = p.id
-		demands[i] = solver.Demand{Length: length, Quantity: 1}
-	}
-
 	order := make(map[MaterialID]int, len(g.materials))
 	for i, id := range g.materials {
 		order[id] = i
@@ -174,6 +158,15 @@ func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupR
 		stock[i] = solver.Stock{Length: length, Price: solver.Cents(pick.cents)}
 		lines[i] = stockLine{material: pick.material, length: length}
 	}
+
+	cuts, err := doc.cuts(g.pieces, stock)
+	if err != nil {
+		return groupRequest{}, err
+	}
+	demands := make([]solver.Demand, len(cuts))
+	for i, c := range cuts {
+		demands[i] = solver.Demand{Length: c.Length(), Quantity: 1}
+	}
 	return groupRequest{
 		req: solver.Request{
 			Demands:    demands,
@@ -182,7 +175,7 @@ func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupR
 			MinRemnant: solver.Length{},
 			Budget:     groupBudget,
 		},
-		pieces: pieces,
-		stock:  lines,
+		cuts:  cuts,
+		stock: lines,
 	}, nil
 }

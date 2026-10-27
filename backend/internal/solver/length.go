@@ -2,6 +2,7 @@ package solver
 
 import (
 	"cmp"
+	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -69,4 +70,57 @@ func (l Length) IsZero() bool { return l.micro == 0 }
 // Cmp reports the order of two lengths. Equal tokens such as 1.5 and 1.50 compare equal.
 func (l Length) Cmp(other Length) int {
 	return cmp.Compare(l.micro, other.micro)
+}
+
+// Add returns l plus other. ok is false when the sum overflows.
+func (l Length) Add(other Length) (sum Length, ok bool) {
+	if l.micro > math.MaxInt64-other.micro {
+		return Length{}, false
+	}
+	return Length{micro: l.micro + other.micro}, true
+}
+
+// Sub returns l minus other. ok is false when other is longer than l.
+func (l Length) Sub(other Length) (diff Length, ok bool) {
+	if other.micro > l.micro {
+		return Length{}, false
+	}
+	return Length{micro: l.micro - other.micro}, true
+}
+
+// Times returns l times n. ok is false when n is negative or the product overflows.
+func (l Length) Times(n int64) (product Length, ok bool) {
+	if n < 0 || (n != 0 && l.micro > math.MaxInt64/n) {
+		return Length{}, false
+	}
+	return Length{micro: l.micro * n}, true
+}
+
+// CeilDiv returns the fewest copies of step that cover l. step must be positive.
+func (l Length) CeilDiv(step Length) int64 {
+	if step.micro <= 0 {
+		panic("solver: CeilDiv by a zero length")
+	}
+	q := l.micro / step.micro
+	if l.micro%step.micro != 0 {
+		q++
+	}
+	return q
+}
+
+// Split returns l as n lengths that sum to l and differ by at most one microinch,
+// longer lengths first. n must be positive.
+func (l Length) Split(n int) []Length {
+	if n <= 0 {
+		panic("solver: Split into a non-positive count")
+	}
+	q, r := l.micro/int64(n), l.micro%int64(n)
+	parts := make([]Length, n)
+	for i := range parts {
+		parts[i] = Length{micro: q}
+		if int64(i) < r {
+			parts[i].micro++
+		}
+	}
+	return parts
 }
