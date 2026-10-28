@@ -8,14 +8,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"lumbercalc/backend/internal/dbtest"
 	"lumbercalc/backend/internal/solver"
 	"lumbercalc/backend/internal/store"
 )
 
-func TestGetOptimizeInputResolvesFlags(t *testing.T) {
+func TestOptimizeResolvesFlagsForAnEmptyDesign(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	s := store.New(pool)
+	solves := store.CountSolves(s)
 	ctx := context.Background()
 	owner := testUser(t, s, "user_optimize_flags")
 	name, err := store.ParseName("Bench")
@@ -30,23 +33,15 @@ func TestGetOptimizeInputResolvesFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	in, err := s.GetOptimizeInput(ctx, owner, empty.ID, store.FlagChoice{})
+	res, err := s.Optimize(ctx, owner, empty.ID, store.FlagChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !in.Flags.Kerf().IsZero() || in.Flags.Basis().String() != "nominal" {
-		t.Fatalf("schema defaults: kerf %s basis %s", in.Flags.Kerf(), in.Flags.Basis())
+	if !res.Flags.Kerf().IsZero() || res.Flags.Basis().String() != "nominal" {
+		t.Fatalf("schema defaults: kerf %s basis %s", res.Flags.Kerf(), res.Flags.Basis())
 	}
-	if in.Design != empty.ID || in.Version != empty.Version {
-		t.Fatalf("design %s version %d, saved %s version %d", in.Design, in.Version, empty.ID, empty.Version)
-	}
-	assertDocument(t, in.Document, store.Document{})
-	sol, err := in.Solve(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sol.Groups) != 0 {
-		t.Fatalf("groups = %d, want 0", len(sol.Groups))
+	if res.Run != nil {
+		t.Fatalf("empty design run = %+v, want nil", res.Run)
 	}
 
 	if _, err := pool.Exec(ctx, `
@@ -60,32 +55,122 @@ func TestGetOptimizeInputResolvesFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err = s.GetOptimizeInput(ctx, owner, empty.ID, store.FlagChoice{Basis: &actual})
+	res, err = s.Optimize(ctx, owner, empty.ID, store.FlagChoice{Basis: &actual})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if in.Flags.Kerf().String() != "0.0625" || in.Flags.Basis() != actual {
-		t.Fatalf("overlay: kerf %s basis %s", in.Flags.Kerf(), in.Flags.Basis())
+	if res.Flags.Kerf().String() != "0.0625" || res.Flags.Basis() != actual {
+		t.Fatalf("overlay: kerf %s basis %s", res.Flags.Kerf(), res.Flags.Basis())
 	}
 
 	off := solver.Length{}
-	in, err = s.GetOptimizeInput(ctx, owner, empty.ID, store.FlagChoice{Kerf: &off})
+	res, err = s.Optimize(ctx, owner, empty.ID, store.FlagChoice{Kerf: &off})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !in.Flags.Kerf().IsZero() {
-		t.Fatalf("kerf off kept %s", in.Flags.Kerf())
+	if !res.Flags.Kerf().IsZero() {
+		t.Fatalf("kerf off kept %s", res.Flags.Kerf())
 	}
-	if in.Flags.Basis().String() != "nominal" {
-		t.Fatalf("basis = %s, want the settings basis", in.Flags.Basis())
+	if res.Flags.Basis().String() != "nominal" {
+		t.Fatalf("basis = %s, want the settings basis", res.Flags.Basis())
 	}
 
 	missing, err := store.ParseDesignID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.GetOptimizeInput(ctx, owner, missing, store.FlagChoice{}); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Optimize(ctx, owner, missing, store.FlagChoice{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing design err = %v, want ErrNotFound", err)
+	}
+	if n := solves.Load(); n != 0 {
+		t.Fatalf("solves = %d, want 0", n)
+	}
+	if n := optimizationRunCount(t, pool, empty.ID); n != 0 {
+		t.Fatalf("optimization_runs = %d, want 0", n)
+	}
+}
+
+func TestOptimizeReusesAPlanForTheSameInput(t *testing.T) {
+	pool := dbtest.Migrated(t)
+	s := store.New(pool)
+	solves := store.CountSolves(s)
+	ctx := context.Background()
+	owner := testUser(t, s, "user_optimize_cache")
+	listed, err := s.ListMaterials(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	twoByFour := systemMaterial(t, listed, "2x4")
+	doc := documentFromPieces(t, pieceJSON("00000000-0000-4000-8000-000000000201", twoByFour.ID.String(), "30", false))
+	design := saveDocument(t, s, owner, "Cached", doc)
+	createPrice(t, s, owner, twoByFour.ID, "96", "800")
+
+	first := optimizeBasis(t, s, owner, design.ID, "nominal")
+	if n := solves.Load(); n != 1 {
+		t.Fatalf("first call solves = %d, want 1", n)
+	}
+	second := optimizeBasis(t, s, owner, design.ID, "nominal")
+	if n := solves.Load(); n != 1 {
+		t.Fatalf("repeat call solves = %d, want 1", n)
+	}
+	if second.ID == first.ID || second.InputHash != first.InputHash {
+		t.Fatalf("runs %s %s and %s %s, want two ids with one hash", first.ID, first.InputHash, second.ID, second.InputHash)
+	}
+	if first.CostCents != 800 || second.CostCents != 800 {
+		t.Fatalf("costs = %d and %d, want 800", first.CostCents, second.CostCents)
+	}
+	if got := groupBySection(t, second.Solution, "2x4").Cost(); got != 800 {
+		t.Fatalf("replayed 2x4 cost = %d, want 800", got)
+	}
+	assertRuns(t, pool, design.ID, first.InputHash.String(), first.InputHash.String())
+
+	createPrice(t, s, owner, twoByFour.ID, "120", "700")
+	repriced := optimizeBasis(t, s, owner, design.ID, "nominal")
+	if n := solves.Load(); n != 2 {
+		t.Fatalf("repriced solves = %d, want 2", n)
+	}
+	if repriced.InputHash == first.InputHash || repriced.CostCents != 700 {
+		t.Fatalf("repriced hash %s cost %d", repriced.InputHash, repriced.CostCents)
+	}
+
+	other := testUser(t, s, "user_optimize_cache_other")
+	otherDesign := saveDocument(t, s, other, "Cached", doc)
+	createPrice(t, s, other, twoByFour.ID, "96", "900")
+	theirs := optimizeBasis(t, s, other, otherDesign.ID, "nominal")
+	if n := solves.Load(); n != 3 {
+		t.Fatalf("other user solves = %d, want 3", n)
+	}
+	if theirs.InputHash == first.InputHash || theirs.InputHash == repriced.InputHash || theirs.CostCents != 900 {
+		t.Fatalf("other user hash %s cost %d", theirs.InputHash, theirs.CostCents)
+	}
+	assertRuns(t, pool, otherDesign.ID, theirs.InputHash.String())
+}
+
+// assertRuns checks the design's runs in insert order. Each is a succeeded row with one 2x4 group.
+func assertRuns(t *testing.T, pool *pgxpool.Pool, design store.DesignID, hashes ...string) {
+	t.Helper()
+	rows, err := pool.Query(context.Background(), `
+		SELECT input_hash, status, result->0->>'section'
+		FROM optimization_runs WHERE design_id = $1 ORDER BY created_at, id`, design.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var hash, status, section string
+		if err := rows.Scan(&hash, &status, &section); err != nil {
+			t.Fatal(err)
+		}
+		if status != "succeeded" || section != "2x4" {
+			t.Fatalf("run status %s section %s", status, section)
+		}
+		got = append(got, hash)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !sameStrings(got, hashes) {
+		t.Fatalf("run hashes = %v, want %v", got, hashes)
 	}
 }
 
@@ -281,14 +366,19 @@ func TestSolveSplicesOnlyASpliceableLength(t *testing.T) {
 	}
 
 	continuous := saveDocument(t, s, owner, "Continuous", spliceBeam(t, twoByFour.ID.String(), true))
+	solves := store.CountSolves(s)
 	off := solver.Length{}
-	in, err := s.GetOptimizeInput(ctx, owner, continuous.ID, store.FlagChoice{Kerf: &off})
-	if err != nil {
-		t.Fatal(err)
+	for range 2 {
+		var infeasible *solver.InfeasibleError
+		if _, err := s.Optimize(ctx, owner, continuous.ID, store.FlagChoice{Kerf: &off}); !errors.As(err, &infeasible) {
+			t.Fatalf("err = %v, want *solver.InfeasibleError", err)
+		}
 	}
-	var infeasible *solver.InfeasibleError
-	if _, err := in.Solve(ctx); !errors.As(err, &infeasible) {
-		t.Fatalf("err = %v, want *solver.InfeasibleError", err)
+	if n := solves.Load(); n != 2 {
+		t.Fatalf("solves = %d, want a new search after each failure", n)
+	}
+	if n := optimizationRunCount(t, pool, continuous.ID); n != 0 {
+		t.Fatalf("optimization_runs = %d, want 0", n)
 	}
 }
 
@@ -366,20 +456,24 @@ func createPrice(t *testing.T, s *store.Store, owner store.UserID, material stor
 
 func solveBasis(t *testing.T, s *store.Store, owner store.UserID, id store.DesignID, basis string) store.Solution {
 	t.Helper()
+	return optimizeBasis(t, s, owner, id, basis).Solution
+}
+
+func optimizeBasis(t *testing.T, s *store.Store, owner store.UserID, id store.DesignID, basis string) *store.OptimizationRun {
+	t.Helper()
 	parsed, err := store.ParseDimensionBasis(basis)
 	if err != nil {
 		t.Fatal(err)
 	}
 	off := solver.Length{}
-	in, err := s.GetOptimizeInput(context.Background(), owner, id, store.FlagChoice{Kerf: &off, Basis: &parsed})
+	res, err := s.Optimize(context.Background(), owner, id, store.FlagChoice{Kerf: &off, Basis: &parsed})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sol, err := in.Solve(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if res.Run == nil {
+		t.Fatal("run = nil for a design with pieces")
 	}
-	return sol
+	return res.Run
 }
 
 func sectionKeys(sol store.Solution) []string {

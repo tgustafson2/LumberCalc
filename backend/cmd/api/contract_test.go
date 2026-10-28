@@ -26,35 +26,35 @@ import (
 )
 
 type exchange struct {
-	name             string
-	checks           []server.Check
-	auth             func(*http.Request) (store.ClerkUserID, error)
-	ensure           func(context.Context, store.ClerkUserID) (store.UserID, error)
-	display          func(context.Context, store.ClerkUserID) (string, error)
-	publicName       func(context.Context, store.ClerkUserID) (store.PublicName, error)
-	path             string
-	body             string
-	validRequest     bool
-	status           int
-	save             func(context.Context, store.UserID, store.Draft) (store.Design, error)
-	get              func(context.Context, store.UserID, store.DesignID) (store.Design, error)
-	list             func(context.Context, store.UserID) ([]store.DesignSummary, error)
-	delete           func(context.Context, store.UserID, store.DesignID) error
-	copy             func(context.Context, store.UserID, store.DesignID) (store.Design, error)
-	publish          func(context.Context, store.UserID, store.DesignID, store.PublicName) (store.PatternID, error)
-	unpublish        func(context.Context, store.UserID, store.DesignID) (store.PatternID, error)
-	listPatterns     func(context.Context) ([]store.PatternSummary, error)
-	getPattern       func(context.Context, store.UserID, store.PatternID) (store.Pattern, error)
-	addPattern       func(context.Context, store.UserID, store.PatternID) (store.Design, error)
-	createMaterial   func(context.Context, store.UserID, store.MaterialInput) (store.Material, error)
-	listMaterials    func(context.Context, store.UserID) ([]store.Material, error)
-	updateMaterial   func(context.Context, store.UserID, store.MaterialID, store.MaterialInput) (store.Material, error)
-	deleteMaterial   func(context.Context, store.UserID, store.MaterialID) error
-	createPrice      func(context.Context, store.UserID, store.PriceKey, store.Cents) (store.Price, error)
-	listPrices       func(context.Context, store.UserID) ([]store.Price, error)
-	updatePrice      func(context.Context, store.UserID, store.PriceID, store.Cents) (store.Price, error)
-	deletePrice      func(context.Context, store.UserID, store.PriceID) error
-	getOptimizeInput func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error)
+	name           string
+	checks         []server.Check
+	auth           func(*http.Request) (store.ClerkUserID, error)
+	ensure         func(context.Context, store.ClerkUserID) (store.UserID, error)
+	display        func(context.Context, store.ClerkUserID) (string, error)
+	publicName     func(context.Context, store.ClerkUserID) (store.PublicName, error)
+	path           string
+	body           string
+	validRequest   bool
+	status         int
+	save           func(context.Context, store.UserID, store.Draft) (store.Design, error)
+	get            func(context.Context, store.UserID, store.DesignID) (store.Design, error)
+	list           func(context.Context, store.UserID) ([]store.DesignSummary, error)
+	delete         func(context.Context, store.UserID, store.DesignID) error
+	copy           func(context.Context, store.UserID, store.DesignID) (store.Design, error)
+	publish        func(context.Context, store.UserID, store.DesignID, store.PublicName) (store.PatternID, error)
+	unpublish      func(context.Context, store.UserID, store.DesignID) (store.PatternID, error)
+	listPatterns   func(context.Context) ([]store.PatternSummary, error)
+	getPattern     func(context.Context, store.UserID, store.PatternID) (store.Pattern, error)
+	addPattern     func(context.Context, store.UserID, store.PatternID) (store.Design, error)
+	createMaterial func(context.Context, store.UserID, store.MaterialInput) (store.Material, error)
+	listMaterials  func(context.Context, store.UserID) ([]store.Material, error)
+	updateMaterial func(context.Context, store.UserID, store.MaterialID, store.MaterialInput) (store.Material, error)
+	deleteMaterial func(context.Context, store.UserID, store.MaterialID) error
+	createPrice    func(context.Context, store.UserID, store.PriceKey, store.Cents) (store.Price, error)
+	listPrices     func(context.Context, store.UserID) ([]store.Price, error)
+	updatePrice    func(context.Context, store.UserID, store.PriceID, store.Cents) (store.Price, error)
+	deletePrice    func(context.Context, store.UserID, store.PriceID) error
+	optimize       func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error)
 }
 
 var exchanges = map[string][]exchange{
@@ -285,8 +285,8 @@ var exchanges = map[string][]exchange{
 			validRequest: true,
 			status:       http.StatusOK,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			getOptimizeInput: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-				return store.OptimizeInput{Flags: resolvedFlags("", "nominal")}, nil
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+				return store.OptimizeResult{Flags: resolvedFlags("", "nominal")}, nil
 			},
 		},
 		{
@@ -296,8 +296,8 @@ var exchanges = map[string][]exchange{
 			validRequest: true,
 			status:       http.StatusOK,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			getOptimizeInput: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-				return store.OptimizeInput{Flags: resolvedFlags("0.125", "actual")}, nil
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+				return store.OptimizeResult{Flags: resolvedFlags("0.125", "actual")}, nil
 			},
 		},
 		{
@@ -314,8 +314,8 @@ var exchanges = map[string][]exchange{
 			validRequest: true,
 			status:       http.StatusNotFound,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			getOptimizeInput: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-				return store.OptimizeInput{}, store.ErrNotFound
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+				return store.OptimizeResult{}, store.ErrNotFound
 			},
 		},
 		{
@@ -929,11 +929,11 @@ func newStack(t *testing.T, c exchange) http.Handler {
 			return store.ErrPriceNotFound
 		}
 	}
-	getOptimizeInput := c.getOptimizeInput
-	if getOptimizeInput == nil {
-		getOptimizeInput = func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-			t.Fatal("get optimize input was called")
-			return store.OptimizeInput{}, nil
+	optimize := c.optimize
+	if optimize == nil {
+		optimize = func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+			t.Fatal("optimize was called")
+			return store.OptimizeResult{}, nil
 		}
 	}
 	checks := c.checks
@@ -964,7 +964,7 @@ func newStack(t *testing.T, c exchange) http.Handler {
 		ListPrices:         listPrices,
 		UpdatePrice:        updatePrice,
 		DeletePrice:        deletePrice,
-		GetOptimizeInput:   getOptimizeInput,
+		Optimize:           optimize,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -35,12 +35,12 @@ func (a *API) optimizeDesign(w http.ResponseWriter, r *http.Request, c Caller) {
 		a.writeDesignErr(w, r, err)
 		return
 	}
-	in, err := a.d.GetOptimizeInput(r.Context(), c.UserID(), id, choice)
+	res, err := a.d.Optimize(r.Context(), c.UserID(), id, choice)
 	if err != nil {
 		a.writeDesignErr(w, r, err)
 		return
 	}
-	server.WriteJSON(w, http.StatusOK, flagsJSON(in.Flags))
+	server.WriteJSON(w, http.StatusOK, flagsJSON(res.Flags))
 }
 
 func decodeFlagChoice(body io.Reader) (store.FlagChoice, error) {
