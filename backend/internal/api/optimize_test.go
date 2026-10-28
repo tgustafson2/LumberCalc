@@ -87,12 +87,12 @@ func TestOptimizeReturnsResolvedFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got store.FlagChoice
-			h := optimizeHandler(t, func(_ context.Context, _ store.UserID, id store.DesignID, choice store.FlagChoice) (store.OptimizeInput, error) {
+			h := optimizeHandler(t, func(_ context.Context, _ store.UserID, id store.DesignID, choice store.FlagChoice) (store.OptimizeResult, error) {
 				if id.String() != designID {
 					t.Fatalf("id = %s", id)
 				}
 				got = choice
-				return store.OptimizeInput{Document: store.Document{}, Flags: tt.flags}, nil
+				return store.OptimizeResult{Flags: tt.flags}, nil
 			})
 			rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", tt.body)
 			assertStatus(t, rr, http.StatusOK, "")
@@ -107,9 +107,9 @@ func TestOptimizeReturnsResolvedFlags(t *testing.T) {
 }
 
 func TestOptimizeRejectsABadBody(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-		t.Fatal("get optimize input was called")
-		return store.OptimizeInput{}, nil
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		t.Fatal("optimize was called")
+		return store.OptimizeResult{}, nil
 	})
 	bodies := []string{
 		`null`,
@@ -139,23 +139,23 @@ func TestOptimizeRejectsABadBody(t *testing.T) {
 }
 
 func TestOptimizeMissingDesign(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-		return store.OptimizeInput{}, store.ErrNotFound
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		return store.OptimizeResult{}, store.ErrNotFound
 	})
 	rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", "")
 	assertStatus(t, rr, http.StatusNotFound, "not found")
 
-	h = optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-		t.Fatal("get optimize input was called")
-		return store.OptimizeInput{}, nil
+	h = optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		t.Fatal("optimize was called")
+		return store.OptimizeResult{}, nil
 	})
 	rr = callJSON(h, http.MethodPost, "/v1/designs/not-a-uuid/optimize", "")
 	assertStatus(t, rr, http.StatusNotFound, "not found")
 }
 
 func TestOptimizeSettingsErrorStays500(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-		return store.OptimizeInput{}, fmt.Errorf("user_settings: %w", store.ErrBadKerf)
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		return store.OptimizeResult{}, fmt.Errorf("user_settings: %w", store.ErrBadKerf)
 	})
 	rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", "")
 	assertStatus(t, rr, http.StatusInternalServerError, "internal server error")
@@ -163,7 +163,7 @@ func TestOptimizeSettingsErrorStays500(t *testing.T) {
 
 func optimizeHandler(
 	t *testing.T,
-	get func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error),
+	get func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error),
 ) http.Handler {
 	t.Helper()
 	h, err := New(Deps{
@@ -207,7 +207,7 @@ func optimizeHandler(
 		ListPrices:         idleListPrices,
 		UpdatePrice:        idleUpdatePrice,
 		DeletePrice:        idleDeletePrice,
-		GetOptimizeInput:   get,
+		Optimize:           get,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -219,10 +219,10 @@ func optimizeHandler(
 	return h
 }
 
-func idleGetOptimizeInput(t *testing.T) func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-	return func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeInput, error) {
-		t.Fatal("get optimize input was called")
-		return store.OptimizeInput{}, nil
+func idleOptimize(t *testing.T) func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+	return func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		t.Fatal("optimize was called")
+		return store.OptimizeResult{}, nil
 	}
 }
 

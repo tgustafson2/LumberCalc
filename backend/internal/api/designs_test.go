@@ -531,7 +531,7 @@ func designHandlerWithLog(
 		ListPrices:         idleListPrices,
 		UpdatePrice:        idleUpdatePrice,
 		DeletePrice:        idleDeletePrice,
-		GetOptimizeInput:   idleGetOptimizeInput(t),
+		Optimize:           idleOptimize(t),
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,

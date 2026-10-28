@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"lumbercalc/backend/internal/solver"
 	"lumbercalc/backend/internal/store/internal/q"
@@ -71,7 +73,70 @@ type OptimizeInput struct {
 	prices    []Price
 }
 
-func (s *Store) GetOptimizeInput(ctx context.Context, owner UserID, id DesignID, choice FlagChoice) (OptimizeInput, error) {
+type OptimizationRunID struct{ v [16]byte }
+
+func (id OptimizationRunID) String() string { return formatUUID(id.v) }
+
+type OptimizeResult struct {
+	Flags OptimizeFlags
+	// Run is nil when the document has no pieces. Nothing was solved or stored.
+	Run *OptimizationRun
+}
+
+type OptimizationRun struct {
+	ID        OptimizationRunID
+	InputHash InputHash
+	CostCents int32
+	Solution  Solution
+}
+
+// Optimize solves the caller's design with the caller's prices and stores one succeeded
+// optimization_runs row per call. A call with the same input hash as an earlier call in
+// this process reuses that plan without a new search, and still stores its own row.
+// A failed search stores no row.
+func (s *Store) Optimize(ctx context.Context, owner UserID, id DesignID, choice FlagChoice) (OptimizeResult, error) {
+	if err := ctx.Err(); err != nil {
+		return OptimizeResult{}, err
+	}
+	in, err := s.getOptimizeInput(ctx, owner, id, choice)
+	if err != nil {
+		return OptimizeResult{}, err
+	}
+	if in.Document.empty() {
+		return OptimizeResult{Flags: in.Flags}, nil
+	}
+	key, err := inputHash(in)
+	if err != nil {
+		return OptimizeResult{}, err
+	}
+	kept, err := s.plans.take(ctx, key, func(ctx context.Context) (Solution, error) {
+		return in.solve(ctx, s.solveGroup)
+	})
+	if err != nil {
+		return OptimizeResult{}, err
+	}
+	row, err := s.q.InsertSucceededOptimizationRun(ctx, q.InsertSucceededOptimizationRunParams{
+		OwnerID:        uuidPG(owner.v),
+		DesignID:       uuidPG(in.Design.v),
+		InputHash:      key.String(),
+		Result:         kept.result,
+		TotalCostCents: pgtype.Int4{Int32: kept.cost, Valid: true},
+	})
+	if err != nil {
+		return OptimizeResult{}, fmt.Errorf("optimization_runs: %w", err)
+	}
+	return OptimizeResult{
+		Flags: in.Flags,
+		Run: &OptimizationRun{
+			ID:        OptimizationRunID{v: row.ID.Bytes},
+			InputHash: key,
+			CostCents: kept.cost,
+			Solution:  Solution{Groups: slices.Clone(kept.sol.Groups)},
+		},
+	}, nil
+}
+
+func (s *Store) getOptimizeInput(ctx context.Context, owner UserID, id DesignID, choice FlagChoice) (OptimizeInput, error) {
 	row, err := s.q.GetLiveDesign(ctx, q.GetLiveDesignParams{
 		ID:      uuidPG(id.v),
 		OwnerID: uuidPG(owner.v),
@@ -139,7 +204,7 @@ type Solution struct {
 	Groups []GroupPlan
 }
 
-func (in OptimizeInput) Solve(ctx context.Context) (Solution, error) {
+func (in OptimizeInput) solve(ctx context.Context, solveGroup func(context.Context, solver.Request) (solver.Plan, error)) (Solution, error) {
 	if in.Flags.Basis() == (DimensionBasis{}) {
 		return Solution{}, ErrBadDimensionBasis
 	}
@@ -156,7 +221,7 @@ func (in OptimizeInput) Solve(ctx context.Context) (Solution, error) {
 		if err != nil {
 			return Solution{}, err
 		}
-		plan, err := solver.Solve(ctx, req.req)
+		plan, err := solveGroup(ctx, req.req)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return Solution{}, ctxErr
