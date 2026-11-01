@@ -20,6 +20,9 @@ Reference `docs/architecture/backend.md` for detailed conventions.
 
 - `backend/cmd/api` serves HTTP.
 - `backend/cmd/migrate` applies embedded SQL migrations.
+- `backend/cmd/optimize` reads one cut-list JSON file and prints the buy list and the cuts. It does not open a database.
+- `backend/internal/cutlist` groups pieces by cross-section, splits a spliceable length, and calls `solver.Solve` once per group.
+- `backend/internal/solver` is the 1D cutting-stock search. It does not import HTTP or SQL.
 - `backend/internal/config` loads `.env` and the process environment. Process values win. A missing `.env` is not an error.
 - `backend/internal/server` is the process HTTP stack. `GET /healthz` and `GET /readyz` are public.
 - `backend/internal/api` is `/v1`. Every path under `/v1` requires a Clerk session, including unknown paths.
@@ -65,7 +68,7 @@ From `frontend/`, run `pnpm test`.
 - `GET /readyz` lists check names and ok flags. It does not include probe error text.
 - Schema rules already in SQL: inches are `numeric`, money is integer cents, a design body is `jsonb`, one pattern per design, soft-delete is `designs.deleted_at` only.
 - Do not add Docker, Compose, Redis, Terraform, or AWS unless the task asks for them. The current runtime is a local Postgres database and the Go process.
-- Do not bypass a package for convenience. `api` may call `store`. Only `store` imports `store/internal/q`. `api`, `server`, `clerkauth`, and `config` must not execute SQL.
+- Do not bypass a package for convenience. `api` may call `store`. Only `store` imports `store/internal/q`. `api`, `server`, `clerkauth`, and `config` must not execute SQL. `store` may call `cutlist`. `cutlist` may call `solver`. `cutlist` and `cmd/optimize` must not import `store`.
 - Do not add a new package unless the responsibility cannot belong to an existing package.
 
 ## Git

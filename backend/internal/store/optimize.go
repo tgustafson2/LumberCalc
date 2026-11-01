@@ -14,13 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"lumbercalc/backend/internal/cutlist"
 	"lumbercalc/backend/internal/solver"
 	"lumbercalc/backend/internal/store/internal/q"
 )
 
 type DimensionBasis struct{ s string }
-
-var dimensionBases = [...]DimensionBasis{{s: "nominal"}, {s: "actual"}}
 
 var (
 	ErrBadKerf           = errors.New("kerf is not a positive length in whole microinches")
@@ -28,12 +27,11 @@ var (
 )
 
 func ParseDimensionBasis(raw string) (DimensionBasis, error) {
-	for _, basis := range dimensionBases {
-		if raw == basis.s {
-			return basis, nil
-		}
+	basis, err := cutlist.ParseBasis(raw)
+	if err != nil {
+		return DimensionBasis{}, ErrBadDimensionBasis
 	}
-	return DimensionBasis{}, ErrBadDimensionBasis
+	return DimensionBasis{s: basis.String()}, nil
 }
 
 func (b DimensionBasis) String() string { return b.s }
@@ -308,19 +306,26 @@ func (s *Store) Optimize(ctx context.Context, owner UserID, id DesignID, choice 
 		Input:   key,
 		Created: row.CreatedAt.Time.UTC(),
 	}
-	groups, err := groupPieces(in.Document, in.Flags.Basis(), in.materials)
+	if in.Document.empty() {
+		return s.finishFailed(ctx, meta, Failure{Code: FailureEmptyDesign})
+	}
+	job, err := cutlistJob(in)
 	if err != nil {
 		return Run{}, s.abandon(ctx, meta.ID, err)
 	}
-	failure, failed, err := domainFailure(in.Document, groups, in.prices)
+	gaps, err := priceGaps(job)
 	if err != nil {
 		return Run{}, s.abandon(ctx, meta.ID, err)
 	}
-	if failed {
-		return s.finishFailed(ctx, meta, failure)
+	if len(gaps) > 0 {
+		return s.finishFailed(ctx, meta, Failure{Code: FailureMissingPrices, Gaps: gaps})
 	}
 	kept, err := s.plans.take(ctx, key, func(ctx context.Context) (Solution, error) {
-		return in.solve(ctx, groups, s.solveGroup)
+		result, err := cutlist.Run(ctx, job)
+		if err != nil {
+			return Solution{}, err
+		}
+		return solutionFrom(result)
 	})
 	if err != nil {
 		if failure, ok := failureFromSearch(err); ok {
@@ -409,51 +414,9 @@ func namedMaterials(visible []Material, ids []MaterialID) (map[MaterialID]Materi
 	return named, nil
 }
 
-// groupBudget is not zero because a zero budget gives each demand its own board.
-const groupBudget = time.Second
-
 type Solution struct {
-	Groups []GroupPlan
-}
-
-func (in OptimizeInput) solve(ctx context.Context, groups []group, solveGroup func(context.Context, solver.Request) (solver.Plan, error)) (Solution, error) {
-	if in.Flags.Basis() == (DimensionBasis{}) {
-		return Solution{}, ErrBadDimensionBasis
-	}
-	out := make([]GroupPlan, 0, len(groups))
-	for _, g := range groups {
-		if err := ctx.Err(); err != nil {
-			return Solution{}, err
-		}
-		req, err := g.request(in.Document, in.prices, in.Flags.Kerf())
-		if err != nil {
-			return Solution{}, err
-		}
-		plan, err := solveGroup(ctx, req.req)
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return Solution{}, ctxErr
-			}
-			return Solution{}, fmt.Errorf("group %s: %w", g.section, err)
-		}
-		out = append(out, GroupPlan{
-			Section: g.section,
-			plan:    plan,
-			cuts:    req.cuts,
-			stock:   req.stock,
-		})
-	}
-	return Solution{Groups: out}, nil
-}
-
-type GroupPlan struct {
-	Section SectionKey
-
-	plan solver.Plan
-	// cuts[i] is demand i.
-	cuts []Cut
-	// stock[i] is the material and length of stock i.
-	stock []stockLine
+	result Result
+	cost   int32
 }
 
 type BoardCut struct {
@@ -464,30 +427,6 @@ type BoardCut struct {
 	Cuts     []Cut
 	Leftover solver.Leftover
 }
-
-func (g GroupPlan) Boards() []BoardCut {
-	raw := g.plan.Boards()
-	boards := make([]BoardCut, len(raw))
-	for i, b := range raw {
-		cuts := make([]Cut, len(b.Cuts))
-		for j, demand := range b.Cuts {
-			cuts[j] = g.cuts[demand]
-		}
-		line := g.stock[b.Stock]
-		boards[i] = BoardCut{
-			Material: line.material,
-			Length:   line.length,
-			Count:    b.Count,
-			Cuts:     cuts,
-			Leftover: b.Leftover,
-		}
-	}
-	return boards
-}
-
-func (g GroupPlan) Cost() solver.Cents    { return g.plan.Cost() }
-func (g GroupPlan) Waste() solver.Length  { return g.plan.Waste() }
-func (g GroupPlan) Status() solver.Status { return g.plan.Status() }
 
 func settingsFlags(row q.GetUserSettingsRow) (OptimizeFlags, error) {
 	var kerf solver.Length
@@ -517,62 +456,6 @@ func (c FlagChoice) over(defaults OptimizeFlags) OptimizeFlags {
 		defaults.basis = *c.Basis
 	}
 	return defaults
-}
-
-// The bool is false when the groups can be solved.
-func domainFailure(doc Document, groups []group, prices []Price) (Failure, bool, error) {
-	if doc.empty() {
-		return Failure{Code: FailureEmptyDesign}, true, nil
-	}
-	gaps, err := priceGaps(doc, groups, prices)
-	if err != nil {
-		return Failure{}, false, err
-	}
-	if len(gaps) > 0 {
-		return Failure{Code: FailureMissingPrices, Gaps: gaps}, true, nil
-	}
-	return Failure{}, false, nil
-}
-
-// One material and one length appear once.
-// Order is material id text, then length.
-// A group whose offer has one length adds no pairs, including pieces whose own material has no price.
-func priceGaps(doc Document, groups []group, prices []Price) ([]PriceGap, error) {
-	seen := make(map[PriceGap]struct{})
-	var gaps []PriceGap
-	for _, g := range groups {
-		lines, err := g.offer(prices)
-		if err != nil {
-			return nil, err
-		}
-		if len(lines) > 0 {
-			continue
-		}
-		for _, index := range g.pieces {
-			piece := doc.pieces[index]
-			var id MaterialID
-			if err := decodeUUID(piece.materialID, &id.v); err != nil {
-				return nil, err
-			}
-			length, err := solver.ParseLength(string(piece.lengthIn))
-			if err != nil {
-				return nil, err
-			}
-			gap := PriceGap{Material: id, Length: length}
-			if _, ok := seen[gap]; ok {
-				continue
-			}
-			seen[gap] = struct{}{}
-			gaps = append(gaps, gap)
-		}
-	}
-	slices.SortFunc(gaps, func(a, b PriceGap) int {
-		if c := strings.Compare(a.Material.String(), b.Material.String()); c != 0 {
-			return c
-		}
-		return a.Length.Cmp(b.Length)
-	})
-	return gaps, nil
 }
 
 func (s *Store) finishSucceeded(ctx context.Context, meta RunMeta, result Result, cost int32) (Run, error) {
@@ -644,9 +527,7 @@ func (s *Store) abandon(ctx context.Context, id OptimizationRunID, cause error) 
 
 // The bool is false for a context error, a cost overflow, and any other fault.
 func failureFromSearch(err error) (Failure, bool) {
-	var infeasible *solver.InfeasibleError
-	var uncovered *UncoveredSpanError
-	if errors.As(err, &infeasible) || errors.As(err, &uncovered) {
+	if errors.Is(err, cutlist.ErrInfeasible) {
 		return Failure{Code: FailureInfeasible}, true
 	}
 	return Failure{}, false

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "basis": "actual",
+  "kerfIn": "0",
+  "materials": [
+    {
+      "id": "2x4",
+      "nominal": {"thicknessIn": "2", "widthIn": "4"},
+      "dressed": {"thicknessIn": "1.5", "widthIn": "3.5"},
+      "rough": {"thicknessIn": "1.75", "widthIn": "3.5"}
+    }
+  ],
+  "demands": [
+    {
+      "id": "rough",
+      "material": "2x4",
+      "lengthIn": "48",
+      "roughCut": true,
+      "continuous": true,
+      "spliceWasteIn": "0"
+    },
+    {
+      "id": "dressed",
+      "material": "2x4",
+      "lengthIn": "36",
+      "roughCut": false,
+      "continuous": true,
+      "spliceWasteIn": "0"
+    }
+  ],
+  "stock": [
+    {"material": "2x4", "lengthIn": "96", "priceCents": 400}
+  ]
+}

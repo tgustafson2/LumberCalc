@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"lumbercalc/backend/internal/solver"
 	"lumbercalc/backend/internal/store/internal/q"
 )
 
@@ -67,14 +66,13 @@ func ParseClerkUserID(raw string) (ClerkUserID, error) {
 }
 
 type Store struct {
-	pool       *pgxpool.Pool
-	q          *q.Queries
-	solveGroup func(context.Context, solver.Request) (solver.Plan, error)
-	plans      planMemo
+	pool  *pgxpool.Pool
+	q     *q.Queries
+	plans planMemo
 }
 
 func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool, q: q.New(pool), solveGroup: solver.Solve, plans: newPlanMemo()}
+	return &Store{pool: pool, q: q.New(pool), plans: newPlanMemo()}
 }
 
 // withTx runs fn in one transaction.
