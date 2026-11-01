@@ -29,8 +29,7 @@ func newPlanMemo() planMemo { return planMemo{slots: make(map[InputHash]*slot)} 
 // so a waiter reads them only after done is closed. A slot with err is already gone from the map.
 type slot struct {
 	done   chan struct{}
-	sol    Solution
-	result []byte
+	result Result
 	cost   int32
 	err    error
 }
@@ -74,85 +73,46 @@ func (m *planMemo) lead(ctx context.Context, key InputHash, s *slot, search func
 	}()
 	sol, err := search(ctx)
 	if err == nil {
-		s.result, s.cost, err = encodePlan(sol)
+		s.result, s.cost, err = resultOf(sol)
 	}
-	s.sol, s.err = sol, err
+	s.err = err
 }
 
-type planGroupJSON struct {
-	Section   string          `json:"section"`
-	Status    string          `json:"status"`
-	CostCents solver.Cents    `json:"costCents"`
-	WasteIn   json.Number     `json:"wasteIn"`
-	Boards    []planBoardJSON `json:"boards"`
-}
-
-type planBoardJSON struct {
-	MaterialID string        `json:"materialId"`
-	LengthIn   json.Number   `json:"lengthIn"`
-	Count      int           `json:"count"`
-	LeftoverIn json.Number   `json:"leftoverIn"`
-	Kept       bool          `json:"kept"`
-	Cuts       []planCutJSON `json:"cuts"`
-}
-
-type planCutJSON struct {
-	PieceID string      `json:"pieceId"`
-	Index   int         `json:"index"`
-	Of      int         `json:"of"`
-	SpanIn  json.Number `json:"spanIn"`
-	JointIn json.Number `json:"jointIn"`
-}
-
-// encodePlan returns the optimization_runs result and total_cost_cents for sol.
-func encodePlan(sol Solution) ([]byte, int32, error) {
+// The cost is the sum of purchase line cents. A sum that does not fit int32 is errCostOverflow.
+func resultOf(sol Solution) (Result, int32, error) {
+	purchases := make([]Purchase, 0)
+	groups := make([]ResultGroup, 0, len(sol.Groups))
 	var total int64
-	groups := make([]planGroupJSON, len(sol.Groups))
-	for i, g := range sol.Groups {
-		cost := int64(g.Cost())
-		if cost > math.MaxInt32-total {
-			return nil, 0, errCostOverflow
+	for _, g := range sol.Groups {
+		bought, err := g.Purchases()
+		if err != nil {
+			return Result{}, 0, err
 		}
-		total += cost
+		var groupCost int64
+		for _, p := range bought {
+			if p.LineCents < 0 || groupCost > math.MaxInt32-int64(p.LineCents) {
+				return Result{}, 0, errCostOverflow
+			}
+			groupCost += int64(p.LineCents)
+		}
+		if total > math.MaxInt32-groupCost {
+			return Result{}, 0, errCostOverflow
+		}
+		total += groupCost
 		status := "feasible"
 		if g.Status() == solver.Exact {
 			status = "exact"
 		}
-		raw := g.Boards()
-		boards := make([]planBoardJSON, len(raw))
-		for j, b := range raw {
-			cuts := make([]planCutJSON, len(b.Cuts))
-			for k, c := range b.Cuts {
-				cuts[k] = planCutJSON{
-					PieceID: c.Piece,
-					Index:   c.Segment.Index,
-					Of:      c.Segment.Of,
-					SpanIn:  json.Number(c.Span.String()),
-					JointIn: json.Number(c.Joint.String()),
-				}
-			}
-			boards[j] = planBoardJSON{
-				MaterialID: b.Material.String(),
-				LengthIn:   json.Number(b.Length.String()),
-				Count:      b.Count,
-				LeftoverIn: json.Number(b.Leftover.Length.String()),
-				Kept:       b.Leftover.Kept,
-				Cuts:       cuts,
-			}
-		}
-		groups[i] = planGroupJSON{
-			Section:   g.Section.String(),
+		groups = append(groups, ResultGroup{
+			Section:   g.Section,
 			Status:    status,
-			CostCents: g.Cost(),
-			WasteIn:   json.Number(g.Waste().String()),
-			Boards:    boards,
-		}
+			CostCents: int32(groupCost),
+			Waste:     g.Waste(),
+			Boards:    g.Boards(),
+		})
+		purchases = append(purchases, bought...)
 	}
-	result, err := json.Marshal(groups)
-	if err != nil {
-		return nil, 0, err
-	}
-	return result, int32(total), nil
+	return Result{Purchases: purchases, Groups: groups}, int32(total), nil
 }
 
 // InputHash is the SHA-256 of the canonical optimize input. Only inputHash builds one.

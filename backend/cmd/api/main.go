@@ -69,6 +69,7 @@ func run(ctx context.Context) error {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 	})
 	if err != nil {
 		return err

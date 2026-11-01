@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"lumbercalc/backend/internal/solver"
@@ -103,6 +104,7 @@ func hasMaterial(ids []MaterialID, id MaterialID) bool {
 type stockLine struct {
 	material MaterialID
 	length   solver.Length
+	cents    int32
 }
 
 type groupRequest struct {
@@ -117,7 +119,9 @@ type priceOffer struct {
 	order    int
 }
 
-func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupRequest, error) {
+// The cheapest price wins for one length. An earlier material in the group breaks a tie.
+// An empty slice means no caller price applies to the group.
+func (g group) offer(prices []Price) ([]stockLine, error) {
 	order := make(map[MaterialID]int, len(g.materials))
 	for i, id := range g.materials {
 		order[id] = i
@@ -131,7 +135,7 @@ func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupR
 		}
 		length, err := solver.ParseLength(price.Key.Length.String())
 		if err != nil {
-			return groupRequest{}, err
+			return nil, err
 		}
 		next := priceOffer{
 			material: price.Key.Material,
@@ -150,13 +154,22 @@ func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupR
 		}
 		chosen[length] = next
 	}
-
-	stock := make([]solver.Stock, len(lengths))
 	lines := make([]stockLine, len(lengths))
 	for i, length := range lengths {
 		pick := chosen[length]
-		stock[i] = solver.Stock{Length: length, Price: solver.Cents(pick.cents)}
-		lines[i] = stockLine{material: pick.material, length: length}
+		lines[i] = stockLine{material: pick.material, length: length, cents: pick.cents}
+	}
+	return lines, nil
+}
+
+func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupRequest, error) {
+	lines, err := g.offer(prices)
+	if err != nil {
+		return groupRequest{}, err
+	}
+	stock := make([]solver.Stock, len(lines))
+	for i, line := range lines {
+		stock[i] = solver.Stock{Length: line.length, Price: solver.Cents(line.cents)}
 	}
 
 	cuts, err := doc.cuts(g.pieces, stock)
@@ -178,4 +191,51 @@ func (g group) request(doc Document, prices []Price, kerf solver.Length) (groupR
 		cuts:  cuts,
 		stock: lines,
 	}, nil
+}
+
+// Purchases is the buy list for this group, in stock order.
+// Count sums patterns of one stock length. LineCents is unit cents times count.
+func (g GroupPlan) Purchases() ([]Purchase, error) {
+	counts := make([]int, len(g.stock))
+	for _, board := range g.plan.Boards() {
+		if board.Stock < 0 || board.Stock >= len(counts) {
+			return nil, fmt.Errorf("board stock %d", board.Stock)
+		}
+		if board.Count < 0 || counts[board.Stock] > math.MaxInt-board.Count {
+			return nil, errCostOverflow
+		}
+		counts[board.Stock] += board.Count
+	}
+	out := make([]Purchase, 0)
+	for i, count := range counts {
+		if count == 0 {
+			continue
+		}
+		line := g.stock[i]
+		cents, ok := lineCents(line.cents, count)
+		if !ok {
+			return nil, errCostOverflow
+		}
+		out = append(out, Purchase{
+			Material:  line.material,
+			Length:    line.length,
+			Count:     count,
+			UnitCents: line.cents,
+			LineCents: cents,
+		})
+	}
+	return out, nil
+}
+
+func lineCents(unit int32, count int) (int32, bool) {
+	if unit < 0 || count < 0 {
+		return 0, false
+	}
+	if unit == 0 || count == 0 {
+		return 0, true
+	}
+	if int64(count) > int64(math.MaxInt32)/int64(unit) {
+		return 0, false
+	}
+	return int32(int64(unit) * int64(count)), true
 }

@@ -51,7 +51,8 @@ type Deps struct {
 	ListPrices         func(context.Context, store.UserID) ([]store.Price, error)
 	UpdatePrice        func(context.Context, store.UserID, store.PriceID, store.Cents) (store.Price, error)
 	DeletePrice        func(context.Context, store.UserID, store.PriceID) error
-	Optimize           func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error)
+	Optimize           func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error)
+	GetOptimization    func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error)
 }
 
 // API registers authenticated /v1 routes. New returns it as an http.Handler.
@@ -140,6 +141,9 @@ func New(d Deps) (http.Handler, error) {
 	if d.Optimize == nil {
 		return nil, errors.New("optimize is required")
 	}
+	if d.GetOptimization == nil {
+		return nil, errors.New("get optimization is required")
+	}
 	a := &API{d: d, mux: http.NewServeMux()}
 	a.handle("GET /v1/me", a.me)
 	a.handle("POST /v1/designs", a.createDesign)
@@ -151,6 +155,7 @@ func New(d Deps) (http.Handler, error) {
 	a.handle("POST /v1/designs/{id}/publish", a.publishDesign)
 	a.handle("POST /v1/designs/{id}/unpublish", a.unpublishDesign)
 	a.handle("POST /v1/designs/{id}/optimize", a.optimizeDesign)
+	a.handle("GET /v1/optimizations/{id}", a.getOptimization)
 	a.handle("GET /v1/patterns", a.listPatterns)
 	a.handle("GET /v1/patterns/{id}", a.getPattern)
 	a.handle("POST /v1/patterns/{id}/add", a.addPattern)

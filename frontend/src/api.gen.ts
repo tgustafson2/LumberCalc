@@ -151,8 +151,27 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Resolves the kerf and the dimension basis for the design. An omitted axis uses the caller settings. useKerf true requires kerfInches greater than zero. useKerf false requires kerfInches omitted or null. Kerf is the saw gap along the board. Kerf is not applied to thickness or width. This call does not write the design. */
+        /** @description Resolves the kerf and the dimension basis for the design. An omitted axis uses the caller settings. useKerf true requires kerfInches greater than zero. useKerf false requires kerfInches omitted or null. Kerf is the saw gap along the board. Kerf is not applied to thickness or width. This call does not write the design. This call stores one finished optimization run and returns that run. An empty design is a failed run with errorCode empty_design and HTTP 400. GET /v1/optimizations/{id} returns that run to the owner. */
         post: operations["optimizeDesign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/optimizations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Returns one finished optimization run to its owner. A missing id, another owner's id, a malformed id, and a pending id are HTTP 404. */
+        get: operations["getOptimization"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -456,12 +475,84 @@ export interface components {
             kerfInches?: number | null;
             dimensionBasis?: components["schemas"]["DimensionBasis"];
         };
-        /** @description The resolved kerf and dimension basis. kerfInches is null when the kerf is zero. */
-        OptimizeFlags: {
-            useKerf: boolean;
-            /** @description The saw gap along the board, in inches. Kerf is not applied to thickness or width. Null when the kerf is zero. */
-            kerfInches: number | null;
-            dimensionBasis: components["schemas"]["DimensionBasis"];
+        OptimizeBadRequest: components["schemas"]["Error"] | components["schemas"]["FailedOptimizationRun"];
+        OptimizationRun: components["schemas"]["SucceededOptimizationRun"] | components["schemas"]["FailedOptimizationRun"];
+        SucceededOptimizationRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            designId: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            status: "succeeded";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt: string;
+            totalCostCents: number;
+            result: components["schemas"]["OptimizationResult"];
+        };
+        FailedOptimizationRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            designId: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            status: "failed";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt: string;
+            /** @enum {string} */
+            errorCode: "empty_design" | "missing_prices" | "infeasible";
+            errorDetail: components["schemas"]["PriceGap"][] | null;
+        };
+        OptimizationResult: {
+            purchases: components["schemas"]["PurchaseLine"][];
+            groups: components["schemas"]["OptimizationGroup"][];
+        };
+        PurchaseLine: {
+            /** Format: uuid */
+            materialId: string;
+            lengthIn: number;
+            count: number;
+            unitCents: number;
+            lineCents: number;
+        };
+        OptimizationGroup: {
+            section: string;
+            /** @enum {string} */
+            status: "exact" | "feasible";
+            costCents: number;
+            wasteIn: number;
+            boards: components["schemas"]["OptimizationBoard"][];
+        };
+        OptimizationBoard: {
+            /** Format: uuid */
+            materialId: string;
+            lengthIn: number;
+            count: number;
+            leftoverIn: number;
+            kept: boolean;
+            cuts: components["schemas"]["OptimizationCut"][];
+        };
+        OptimizationCut: {
+            /** Format: uuid */
+            pieceId: string;
+            index: number;
+            of: number;
+            spanIn: number;
+            jointIn: number;
+        };
+        PriceGap: {
+            /** Format: uuid */
+            materialId: string;
+            lengthIn: number;
         };
         MaterialWrite: {
             /** @description The server removes leading and trailing whitespace. A blank result is rejected. */
@@ -1103,22 +1194,22 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The resolved kerf and dimension basis. kerfInches is null when the kerf is zero. */
+            /** @description The run succeeded. The body has totalCostCents and result. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OptimizeFlags"];
+                    "application/json": components["schemas"]["SucceededOptimizationRun"];
                 };
             };
-            /** @description The body is not a flag overlay. */
+            /** @description The body is not a flag overlay, or the design has no pieces. A bad overlay is an Error document and stores no row. An empty design is a failed run with errorCode empty_design. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["OptimizeBadRequest"];
                 };
             };
             /** @description The request has no valid session. */
@@ -1140,7 +1231,66 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The flags were not resolved. */
+            /** @description The run failed with errorCode missing_prices or infeasible. missing_prices lists errorDetail pairs of materialId and lengthIn. infeasible has errorDetail null. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedOptimizationRun"];
+                };
+            };
+            /** @description The run was not stored. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getOptimization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finished run. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OptimizationRun"];
+                };
+            };
+            /** @description The request has no valid session. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": "Bearer";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The id is not a uuid, no finished run has this id for this owner, or the run is still pending. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The run was not loaded. */
             500: {
                 headers: {
                     [name: string]: unknown;

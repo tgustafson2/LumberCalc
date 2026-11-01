@@ -8,95 +8,47 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"lumbercalc/backend/internal/solver"
 	"lumbercalc/backend/internal/store"
 )
 
-func TestOptimizeReturnsResolvedFlags(t *testing.T) {
-	off := mustFlags(t, "", "nominal")
-	on := mustFlags(t, "0.125", "actual")
+func TestOptimizePassesTheFlagOverlay(t *testing.T) {
 	zero := solver.Length{}
 	actual := mustBasis(t, "actual")
 	nominal := mustBasis(t, "nominal")
 	kerf := mustKerf(t, "0.125")
+	run := sampleSucceededRun(t)
 	tests := []struct {
-		name     string
-		body     string
-		flags    store.OptimizeFlags
-		want     store.FlagChoice
-		wantBody string
+		name string
+		body string
+		want store.FlagChoice
 	}{
-		{
-			name:     "omitted",
-			body:     "",
-			flags:    off,
-			want:     store.FlagChoice{},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
-		{
-			name:     "whitespace",
-			body:     " \n\t",
-			flags:    off,
-			want:     store.FlagChoice{},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
-		{
-			name:     "empty object",
-			body:     `{}`,
-			flags:    off,
-			want:     store.FlagChoice{},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
-		{
-			name:     "basis overlay",
-			body:     `{"dimensionBasis":"actual"}`,
-			flags:    on,
-			want:     store.FlagChoice{Basis: actual},
-			wantBody: `{"useKerf":true,"kerfInches":0.125,"dimensionBasis":"actual"}`,
-		},
-		{
-			name:     "kerf off",
-			body:     `{"useKerf":false}`,
-			flags:    off,
-			want:     store.FlagChoice{Kerf: &zero},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
-		{
-			name:     "kerf off null inches",
-			body:     `{"useKerf":false,"kerfInches":null}`,
-			flags:    off,
-			want:     store.FlagChoice{Kerf: &zero},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
-		{
-			name:     "kerf on",
-			body:     `{"useKerf":true,"kerfInches":0.125}`,
-			flags:    on,
-			want:     store.FlagChoice{Kerf: kerf},
-			wantBody: `{"useKerf":true,"kerfInches":0.125,"dimensionBasis":"actual"}`,
-		},
-		{
-			name:     "both axes",
-			body:     `{"useKerf":false,"dimensionBasis":"nominal"}`,
-			flags:    off,
-			want:     store.FlagChoice{Kerf: &zero, Basis: nominal},
-			wantBody: `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}`,
-		},
+		{name: "omitted", body: "", want: store.FlagChoice{}},
+		{name: "whitespace", body: " \n\t", want: store.FlagChoice{}},
+		{name: "empty object", body: `{}`, want: store.FlagChoice{}},
+		{name: "basis overlay", body: `{"dimensionBasis":"actual"}`, want: store.FlagChoice{Basis: actual}},
+		{name: "kerf off", body: `{"useKerf":false}`, want: store.FlagChoice{Kerf: &zero}},
+		{name: "kerf off null inches", body: `{"useKerf":false,"kerfInches":null}`, want: store.FlagChoice{Kerf: &zero}},
+		{name: "kerf on", body: `{"useKerf":true,"kerfInches":0.125}`, want: store.FlagChoice{Kerf: kerf}},
+		{name: "both axes", body: `{"useKerf":false,"dimensionBasis":"nominal"}`, want: store.FlagChoice{Kerf: &zero, Basis: nominal}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got store.FlagChoice
-			h := optimizeHandler(t, func(_ context.Context, _ store.UserID, id store.DesignID, choice store.FlagChoice) (store.OptimizeResult, error) {
+			h := optimizeHandler(t, func(_ context.Context, _ store.UserID, id store.DesignID, choice store.FlagChoice) (store.Run, error) {
 				if id.String() != designID {
 					t.Fatalf("id = %s", id)
 				}
 				got = choice
-				return store.OptimizeResult{Flags: tt.flags}, nil
-			})
+				return run, nil
+			}, nil)
 			rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", tt.body)
-			assertStatus(t, rr, http.StatusOK, "")
-			if strings.TrimSpace(rr.Body.String()) != tt.wantBody {
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+			}
+			if !strings.Contains(rr.Body.String(), `"status":"succeeded"`) || strings.Contains(rr.Body.String(), "useKerf") {
 				t.Fatalf("body = %s", rr.Body.String())
 			}
 			if !sameChoice(got, tt.want) {
@@ -106,11 +58,55 @@ func TestOptimizeReturnsResolvedFlags(t *testing.T) {
 	}
 }
 
+func TestOptimizePostStatusFollowsTheRun(t *testing.T) {
+	succeeded := sampleSucceededRun(t)
+	empty := sampleFailedRun(t, store.FailureEmptyDesign, nil)
+	length := mustKerf(t, "96")
+	material, err := store.ParseMaterialID("00000000-0000-4000-8000-000000000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gaps := []store.PriceGap{{Material: material, Length: *length}}
+	missing := sampleFailedRun(t, store.FailureMissingPrices, gaps)
+	infeasible := sampleFailedRun(t, store.FailureInfeasible, nil)
+	tests := []struct {
+		name   string
+		run    store.Run
+		status int
+		want   string
+	}{
+		{name: "succeeded", run: succeeded, status: http.StatusOK, want: `"totalCostCents":800`},
+		{name: "empty design", run: empty, status: http.StatusBadRequest, want: `"errorCode":"empty_design"`},
+		{name: "missing prices", run: missing, status: http.StatusUnprocessableEntity, want: `"lengthIn":96`},
+		{name: "infeasible", run: infeasible, status: http.StatusUnprocessableEntity, want: `"errorDetail":null`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return tt.run, nil
+			}, func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+				return tt.run, nil
+			})
+			post := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", "")
+			if post.Code != tt.status || !strings.Contains(post.Body.String(), tt.want) {
+				t.Fatalf("post %d %s", post.Code, post.Body.String())
+			}
+			get := callJSON(h, http.MethodGet, "/v1/optimizations/"+tt.run.ID().String(), "")
+			if get.Code != http.StatusOK {
+				t.Fatalf("get %d %s", get.Code, get.Body.String())
+			}
+			if strings.TrimSpace(get.Body.String()) != strings.TrimSpace(post.Body.String()) {
+				t.Fatalf("get %s post %s", get.Body.String(), post.Body.String())
+			}
+		})
+	}
+}
+
 func TestOptimizeRejectsABadBody(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
 		t.Fatal("optimize was called")
-		return store.OptimizeResult{}, nil
-	})
+		return store.Run{}, nil
+	}, nil)
 	bodies := []string{
 		`null`,
 		`{}{}`,
@@ -139,33 +135,44 @@ func TestOptimizeRejectsABadBody(t *testing.T) {
 }
 
 func TestOptimizeMissingDesign(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-		return store.OptimizeResult{}, store.ErrNotFound
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+		return store.Run{}, store.ErrNotFound
+	}, func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+		return store.Run{}, store.ErrNotFound
 	})
 	rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", "")
 	assertStatus(t, rr, http.StatusNotFound, "not found")
 
-	h = optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+	h = optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
 		t.Fatal("optimize was called")
-		return store.OptimizeResult{}, nil
-	})
+		return store.Run{}, nil
+	}, nil)
 	rr = callJSON(h, http.MethodPost, "/v1/designs/not-a-uuid/optimize", "")
+	assertStatus(t, rr, http.StatusNotFound, "not found")
+	rr = callJSON(h, http.MethodGet, "/v1/optimizations/not-a-uuid", "")
 	assertStatus(t, rr, http.StatusNotFound, "not found")
 }
 
 func TestOptimizeSettingsErrorStays500(t *testing.T) {
-	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-		return store.OptimizeResult{}, fmt.Errorf("user_settings: %w", store.ErrBadKerf)
-	})
+	h := optimizeHandler(t, func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+		return store.Run{}, fmt.Errorf("user_settings: %w", store.ErrBadKerf)
+	}, nil)
 	rr := callJSON(h, http.MethodPost, "/v1/designs/"+designID+"/optimize", "")
 	assertStatus(t, rr, http.StatusInternalServerError, "internal server error")
 }
 
 func optimizeHandler(
 	t *testing.T,
-	get func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error),
+	optimize func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error),
+	getRun func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error),
 ) http.Handler {
 	t.Helper()
+	if getRun == nil {
+		getRun = func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+			t.Fatal("get optimization was called")
+			return store.Run{}, nil
+		}
+	}
 	h, err := New(Deps{
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Authenticate: okAuth,
@@ -207,7 +214,8 @@ func optimizeHandler(
 		ListPrices:         idleListPrices,
 		UpdatePrice:        idleUpdatePrice,
 		DeletePrice:        idleDeletePrice,
-		Optimize:           get,
+		Optimize:           optimize,
+		GetOptimization:    getRun,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -219,28 +227,77 @@ func optimizeHandler(
 	return h
 }
 
-func idleOptimize(t *testing.T) func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-	return func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+func idleOptimize(t *testing.T) func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+	return func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
 		t.Fatal("optimize was called")
-		return store.OptimizeResult{}, nil
+		return store.Run{}, nil
 	}
 }
 
-func mustFlags(t *testing.T, kerf, basis string) store.OptimizeFlags {
-	t.Helper()
-	var length solver.Length
-	if kerf != "" {
-		parsed, err := solver.ParseLength(kerf)
-		if err != nil {
-			t.Fatal(err)
-		}
-		length = parsed
+func idleGetOptimization(t *testing.T) func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+	return func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+		t.Fatal("get optimization was called")
+		return store.Run{}, nil
 	}
-	flags, err := store.NewOptimizeFlags(length, *mustBasis(t, basis))
+}
+
+func sampleSucceededRun(t *testing.T) store.Run {
+	t.Helper()
+	length := mustKerf(t, "96")
+	material, err := store.ParseMaterialID("00000000-0000-4000-8000-000000000002")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return flags
+	run, err := store.NewSucceededRun(sampleMeta(t), store.Result{
+		Purchases: []store.Purchase{{
+			Material:  material,
+			Length:    *length,
+			Count:     1,
+			UnitCents: 800,
+			LineCents: 800,
+		}},
+		Groups: []store.ResultGroup{{
+			Status:    "exact",
+			CostCents: 800,
+			Boards:    []store.BoardCut{},
+		}},
+	}, 800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func sampleFailedRun(t *testing.T, code store.FailureCode, gaps []store.PriceGap) store.Run {
+	t.Helper()
+	run, err := store.NewFailedRun(sampleMeta(t), store.Failure{Code: code, Gaps: gaps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func sampleMeta(t *testing.T) store.RunMeta {
+	t.Helper()
+	id, err := store.ParseOptimizationRunID("00000000-0000-4000-8000-0000000000aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	design, err := store.ParseDesignID(designID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := store.ParseInputHash(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.RunMeta{
+		ID:       id,
+		Design:   design,
+		Input:    hash,
+		Created:  time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Finished: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+	}
 }
 
 func mustBasis(t *testing.T, raw string) *store.DimensionBasis {
