@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"math"
 	"sync"
 
 	"lumbercalc/backend/internal/solver"
@@ -73,46 +72,9 @@ func (m *planMemo) lead(ctx context.Context, key InputHash, s *slot, search func
 	}()
 	sol, err := search(ctx)
 	if err == nil {
-		s.result, s.cost, err = resultOf(sol)
+		s.result, s.cost = sol.result, sol.cost
 	}
 	s.err = err
-}
-
-// The cost is the sum of purchase line cents. A sum that does not fit int32 is errCostOverflow.
-func resultOf(sol Solution) (Result, int32, error) {
-	purchases := make([]Purchase, 0)
-	groups := make([]ResultGroup, 0, len(sol.Groups))
-	var total int64
-	for _, g := range sol.Groups {
-		bought, err := g.Purchases()
-		if err != nil {
-			return Result{}, 0, err
-		}
-		var groupCost int64
-		for _, p := range bought {
-			if p.LineCents < 0 || groupCost > math.MaxInt32-int64(p.LineCents) {
-				return Result{}, 0, errCostOverflow
-			}
-			groupCost += int64(p.LineCents)
-		}
-		if total > math.MaxInt32-groupCost {
-			return Result{}, 0, errCostOverflow
-		}
-		total += groupCost
-		status := "feasible"
-		if g.Status() == solver.Exact {
-			status = "exact"
-		}
-		groups = append(groups, ResultGroup{
-			Section:   g.Section,
-			Status:    status,
-			CostCents: int32(groupCost),
-			Waste:     g.Waste(),
-			Boards:    g.Boards(),
-		})
-		purchases = append(purchases, bought...)
-	}
-	return Result{Purchases: purchases, Groups: groups}, int32(total), nil
 }
 
 // InputHash is the SHA-256 of the canonical optimize input. Only inputHash builds one.

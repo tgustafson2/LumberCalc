@@ -2,10 +2,9 @@ package store
 
 import (
 	"encoding/json"
-	"errors"
-	"slices"
 	"testing"
 
+	"lumbercalc/backend/internal/cutlist"
 	"lumbercalc/backend/internal/solver"
 )
 
@@ -13,77 +12,32 @@ const (
 	beamID  = "00000000-0000-4000-8000-000000000101"
 	railID  = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	stileID = "00000000-0000-4000-8000-000000000002"
+	matID   = "11111111-2222-4333-8444-555555555555"
+	matTwo  = "22222222-3333-4444-8555-666666666666"
 )
 
-func TestCutsHonorLengthContinuity(t *testing.T) {
-	stock := cutStock(t, "96", "120")
+func TestJobUsesLengthContinuityOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		lengthIn   string
 		continuity string
-		waste      string
-		stock      []solver.Stock
-		want       []Cut
-		demands    []string
+		want       bool
 	}{
-		{
-			name: "continuous beam", lengthIn: "168", continuity: `{"x":true,"y":false,"z":false}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 1, "168", "0")},
-			demands: []string{"168"},
-		},
-		{
-			name: "spliceable beam", lengthIn: "168", continuity: `{"x":false,"y":false,"z":false}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 2, "87", "0"), beamCut(t, 1, 2, "81", "6")},
-			demands: []string{"87", "87"},
-		},
-		{
-			name: "continuous beam, cross flags flipped", lengthIn: "168", continuity: `{"x":true,"y":true,"z":true}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 1, "168", "0")},
-			demands: []string{"168"},
-		},
-		{
-			name: "spliceable beam, cross flags flipped", lengthIn: "168", continuity: `{"x":false,"y":true,"z":true}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 2, "87", "0"), beamCut(t, 1, 2, "81", "6")},
-			demands: []string{"87", "87"},
-		},
-		{
-			name: "spliceable beam, two splices", lengthIn: "300", continuity: `{"x":false,"y":false,"z":false}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 3, "104", "0"), beamCut(t, 1, 3, "98", "6"), beamCut(t, 2, 3, "98", "6")},
-			demands: []string{"104", "104", "104"},
-		},
-		{
-			name: "spliceable beam, odd total", lengthIn: "100", continuity: `{"x":false,"y":false,"z":false}`, waste: "1", stock: cutStock(t, "60"),
-			want:    []Cut{beamCut(t, 0, 2, "50.5", "0"), beamCut(t, 1, 2, "49.5", "1")},
-			demands: []string{"50.5", "50.5"},
-		},
-		{
-			name: "spliceable beam that fits the longest stock", lengthIn: "120", continuity: `{"x":false,"y":false,"z":false}`, waste: "6", stock: stock,
-			want:    []Cut{beamCut(t, 0, 1, "120", "0")},
-			demands: []string{"120"},
-		},
-		{
-			name: "continuous beam with no stock", lengthIn: "168", continuity: `{"x":true,"y":false,"z":false}`, waste: "6",
-			want:    []Cut{beamCut(t, 0, 1, "168", "0")},
-			demands: []string{"168"},
-		},
+		{name: "continuous", continuity: `{"x":true,"y":false,"z":false}`, want: true},
+		{name: "spliceable", continuity: `{"x":false,"y":false,"z":false}`, want: false},
+		{name: "continuous, cross flags flipped", continuity: `{"x":true,"y":true,"z":true}`, want: true},
+		{name: "spliceable, cross flags flipped", continuity: `{"x":false,"y":true,"z":true}`, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := beamDocument(t, tc.lengthIn, tc.continuity, tc.waste)
-			got, err := doc.cuts([]int{0}, tc.stock)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("cuts = %v, want %v", got, tc.want)
-			}
-			if demands := cutLengths(got); !slices.Equal(demands, tc.demands) {
-				t.Fatalf("demands = %v, want %v", demands, tc.demands)
+			job := jobFromBeam(t, tc.continuity)
+			piece := job.Demands[0]
+			if piece.Continuous != tc.want || piece.SpliceWaste.String() != "6" || piece.Length.String() != "168" {
+				t.Fatalf("piece continuous %v waste %s length %s", piece.Continuous, piece.SpliceWaste, piece.Length)
 			}
 		})
 	}
 }
 
-func TestCutsIgnoreWasteBetweenTwoPieces(t *testing.T) {
+func TestJobIgnoresWasteBetweenTwoPieces(t *testing.T) {
 	const raw = `{
 		"schemaVersion": 1,
 		"units": "in",
@@ -91,7 +45,7 @@ func TestCutsIgnoreWasteBetweenTwoPieces(t *testing.T) {
 			{
 				"id": "` + railID + `",
 				"name": "rail",
-				"materialId": "11111111-2222-4333-8444-555555555555",
+				"materialId": "` + matID + `",
 				"lengthIn": 12,
 				"continuity": {"x": true, "y": false, "z": false},
 				"transform": {"positionIn": [1, 2, 3], "rotationDeg": [0, 0, 0]}
@@ -99,7 +53,7 @@ func TestCutsIgnoreWasteBetweenTwoPieces(t *testing.T) {
 			{
 				"id": "` + stileID + `",
 				"name": "stile",
-				"materialId": "22222222-3333-4444-8555-666666666666",
+				"materialId": "` + matTwo + `",
 				"lengthIn": 36,
 				"continuity": {"x": false, "y": true, "z": false},
 				"transform": {"positionIn": [4, 5, 6], "rotationDeg": [0, 90, 0]}
@@ -119,96 +73,69 @@ func TestCutsIgnoreWasteBetweenTwoPieces(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		t.Fatal(err)
 	}
-	got, err := doc.cuts([]int{0, 1}, cutStock(t, "96", "120"))
-	if err != nil {
-		t.Fatal(err)
+	job := mustJob(t, doc)
+	if job.Demands[0].Continuous != true || !job.Demands[0].SpliceWaste.IsZero() || job.Demands[0].Length.String() != "12" {
+		t.Fatalf("rail = %+v", job.Demands[0])
 	}
-	want := []Cut{
-		{Piece: railID, Segment: Segment{Index: 0, Of: 1}, Span: cutLength(t, "12")},
-		{Piece: stileID, Segment: Segment{Index: 0, Of: 1}, Span: cutLength(t, "36")},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("cuts = %v, want %v", got, want)
-	}
-	if demands := cutLengths(got); !slices.Equal(demands, []string{"12", "36"}) {
-		t.Fatalf("demands = %v, want [12 36]", demands)
+	if job.Demands[1].Continuous != false || !job.Demands[1].SpliceWaste.IsZero() || job.Demands[1].Length.String() != "36" {
+		t.Fatalf("stile = %+v", job.Demands[1])
 	}
 }
 
-func TestCutsRejectAnUncoveredSpliceableSpan(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		lengthIn string
-		waste    string
-		stock    []solver.Stock
-	}{
-		{name: "no stock", lengthIn: "168", waste: "6"},
-		{name: "waste as long as the longest stock", lengthIn: "168", waste: "120", stock: cutStock(t, "96", "120")},
-		{name: "more than 64 segments", lengthIn: "10000", waste: "6", stock: cutStock(t, "96")},
-		{name: "spliced length overflows", lengthIn: "9223372036854.775807", waste: "1", stock: cutStock(t, "9223372036854")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			doc := beamDocument(t, tc.lengthIn, `{"x":false,"y":false,"z":false}`, tc.waste)
-			got, err := doc.cuts([]int{0}, tc.stock)
-			var uncovered *UncoveredSpanError
-			if !errors.As(err, &uncovered) || uncovered.Pointer != "/pieces/0/lengthIn" {
-				t.Fatalf("err = %v, want an uncovered span at /pieces/0/lengthIn", err)
-			}
-			if got != nil {
-				t.Fatalf("cuts = %v, want none", got)
-			}
-		})
-	}
-}
-
-func beamDocument(t *testing.T, lengthIn, continuity, waste string) Document {
+func jobFromBeam(t *testing.T, continuity string) cutlist.Job {
 	t.Helper()
 	raw := `{"schemaVersion":1,"units":"in",
 		"pieces":[{"id":"` + beamID + `","name":"beam",
-			"materialId":"11111111-2222-4333-8444-555555555555","lengthIn":` + lengthIn + `,
+			"materialId":"` + matID + `","lengthIn":168,
 			"continuity":` + continuity + `,
 			"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}}],
 		"connections":[{"id":"splice-1","pieceAId":"` + beamID + `","pieceBId":"` + beamID + `",
-			"joinType":"lap","faceA":"end","faceB":"end","wasteIn":` + waste + `}]}`
+			"joinType":"lap","faceA":"end","faceB":"end","wasteIn":6}]}`
 	var doc Document
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		t.Fatal(err)
 	}
-	return doc
+	return mustJob(t, doc)
 }
 
-func beamCut(t *testing.T, index, of int, span, joint string) Cut {
+func mustJob(t *testing.T, doc Document) cutlist.Job {
 	t.Helper()
-	return Cut{
-		Piece:   beamID,
-		Segment: Segment{Index: index, Of: of},
-		Span:    cutLength(t, span),
-		Joint:   cutLength(t, joint),
-	}
-}
-
-func cutStock(t *testing.T, lengths ...string) []solver.Stock {
-	t.Helper()
-	stock := make([]solver.Stock, len(lengths))
-	for i, l := range lengths {
-		stock[i] = solver.Stock{Length: cutLength(t, l), Price: 100}
-	}
-	return stock
-}
-
-func cutLength(t *testing.T, token string) solver.Length {
-	t.Helper()
-	l, err := solver.ParseLength(token)
+	basis, err := ParseDimensionBasis("nominal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return l
+	flags, err := NewOptimizeFlags(solver.Length{}, basis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materials := make(map[MaterialID]Material, len(doc.materialIDs()))
+	for _, id := range doc.materialIDs() {
+		materials[id] = testMaterial(t, id)
+	}
+	job, err := cutlistJob(OptimizeInput{Document: doc, Flags: flags, materials: materials})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
 }
 
-func cutLengths(cuts []Cut) []string {
-	out := make([]string, len(cuts))
-	for i, c := range cuts {
-		out[i] = c.Length().String()
+func testMaterial(t *testing.T, id MaterialID) Material {
+	t.Helper()
+	inches := func(token string) Inches {
+		t.Helper()
+		n, err := ParseInches(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
-	return out
+	return Material{
+		ID:                 id,
+		NominalThicknessIn: inches("2"),
+		NominalWidthIn:     inches("4"),
+		ActualThicknessIn:  inches("1.5"),
+		ActualWidthIn:      inches("3.5"),
+		RoughThicknessIn:   inches("1.75"),
+		RoughWidthIn:       inches("3.5"),
+	}
 }

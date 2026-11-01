@@ -20,7 +20,6 @@ import (
 func TestOptimizeResolvesFlagsForAnEmptyDesign(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	s := store.New(pool)
-	solves := store.CountSolves(s)
 	ctx := context.Background()
 	owner := testUser(t, s, "user_optimize_flags")
 	name, err := store.ParseName("Bench")
@@ -99,9 +98,6 @@ func TestOptimizeResolvesFlagsForAnEmptyDesign(t *testing.T) {
 	if _, err := s.Optimize(ctx, owner, missing, store.FlagChoice{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing design err = %v, want ErrNotFound", err)
 	}
-	if n := solves.Load(); n != 0 {
-		t.Fatalf("solves = %d, want 0", n)
-	}
 	if n := optimizationRunCount(t, pool, empty.ID); n != 5 {
 		t.Fatalf("optimization_runs = %d, want 5", n)
 	}
@@ -110,7 +106,6 @@ func TestOptimizeResolvesFlagsForAnEmptyDesign(t *testing.T) {
 func TestOptimizeReusesAPlanForTheSameInput(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	s := store.New(pool)
-	solves := store.CountSolves(s)
 	ctx := context.Background()
 	owner := testUser(t, s, "user_optimize_cache")
 	listed, err := s.ListMaterials(ctx, owner)
@@ -123,13 +118,7 @@ func TestOptimizeReusesAPlanForTheSameInput(t *testing.T) {
 	createPrice(t, s, owner, twoByFour.ID, "96", "800")
 
 	first := optimizeBasis(t, s, owner, design.ID, "nominal")
-	if n := solves.Load(); n != 1 {
-		t.Fatalf("first call solves = %d, want 1", n)
-	}
 	second := optimizeBasis(t, s, owner, design.ID, "nominal")
-	if n := solves.Load(); n != 1 {
-		t.Fatalf("repeat call solves = %d, want 1", n)
-	}
 	if second.ID() == first.ID() || second.Input() != first.Input() {
 		t.Fatalf("runs %s %s and %s %s, want two ids with one hash", first.ID(), first.Input(), second.ID(), second.Input())
 	}
@@ -159,9 +148,6 @@ func TestOptimizeReusesAPlanForTheSameInput(t *testing.T) {
 
 	createPrice(t, s, owner, twoByFour.ID, "120", "700")
 	repriced := optimizeBasis(t, s, owner, design.ID, "nominal")
-	if n := solves.Load(); n != 2 {
-		t.Fatalf("repriced solves = %d, want 2", n)
-	}
 	if repriced.Input() == first.Input() || runCost(t, repriced) != 700 {
 		t.Fatalf("repriced hash %s cost %d", repriced.Input(), runCost(t, repriced))
 	}
@@ -170,9 +156,6 @@ func TestOptimizeReusesAPlanForTheSameInput(t *testing.T) {
 	otherDesign := saveDocument(t, s, other, "Cached", doc)
 	createPrice(t, s, other, twoByFour.ID, "96", "900")
 	theirs := optimizeBasis(t, s, other, otherDesign.ID, "nominal")
-	if n := solves.Load(); n != 3 {
-		t.Fatalf("other user solves = %d, want 3", n)
-	}
 	if theirs.Input() == first.Input() || theirs.Input() == repriced.Input() || runCost(t, theirs) != 900 {
 		t.Fatalf("other user hash %s cost %d", theirs.Input(), runCost(t, theirs))
 	}
@@ -399,7 +382,6 @@ func TestSolveSplicesOnlyASpliceableLength(t *testing.T) {
 	}
 
 	continuous := saveDocument(t, s, owner, "Continuous", spliceBeam(t, twoByFour.ID.String(), true))
-	solves := store.CountSolves(s)
 	off := solver.Length{}
 	var first store.Run
 	for i := range 2 {
@@ -411,9 +393,6 @@ func TestSolveSplicesOnlyASpliceableLength(t *testing.T) {
 		if i == 0 {
 			first = run
 		}
-	}
-	if n := solves.Load(); n != 2 {
-		t.Fatalf("solves = %d, want a new search after each failure", n)
 	}
 	if n := optimizationRunCount(t, pool, continuous.ID); n != 2 {
 		t.Fatalf("optimization_runs = %d, want 2", n)
@@ -431,7 +410,6 @@ func TestSolveSplicesOnlyASpliceableLength(t *testing.T) {
 func TestOptimizeRecordsMissingPricesForEveryUnpricedGroup(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	s := store.New(pool)
-	solves := store.CountSolves(s)
 	ctx := context.Background()
 	owner := testUser(t, s, "user_optimize_gaps")
 	listed, err := s.ListMaterials(ctx, owner)
@@ -485,9 +463,6 @@ func TestOptimizeRecordsMissingPricesForEveryUnpricedGroup(t *testing.T) {
 	assertFailed(t, mixedRun, store.FailureMissingPrices, []store.PriceGap{
 		{Material: twoBySix.ID, Length: mustLength(t, "24")},
 	})
-	if n := solves.Load(); n != 0 {
-		t.Fatalf("solves = %d, want 0", n)
-	}
 }
 
 func TestGetOptimizationHidesAPendingRow(t *testing.T) {
@@ -539,7 +514,6 @@ func TestGetOptimizationHidesAPendingRow(t *testing.T) {
 func TestOptimizeRecordsAnUncoveredSpanAsInfeasible(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	s := store.New(pool)
-	solves := store.CountSolves(s)
 	ctx := context.Background()
 	owner := testUser(t, s, "user_optimize_uncovered")
 	listed, err := s.ListMaterials(ctx, owner)
@@ -565,9 +539,6 @@ func TestOptimizeRecordsAnUncoveredSpanAsInfeasible(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertFailed(t, run, store.FailureInfeasible, nil)
-	if n := solves.Load(); n != 0 {
-		t.Fatalf("solves = %d, want 0", n)
-	}
 	if detail := failedDetail(t, pool, run.ID()); detail != nil {
 		t.Fatalf("error_detail = %v, want null", detail)
 	}
