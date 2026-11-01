@@ -26,35 +26,36 @@ import (
 )
 
 type exchange struct {
-	name           string
-	checks         []server.Check
-	auth           func(*http.Request) (store.ClerkUserID, error)
-	ensure         func(context.Context, store.ClerkUserID) (store.UserID, error)
-	display        func(context.Context, store.ClerkUserID) (string, error)
-	publicName     func(context.Context, store.ClerkUserID) (store.PublicName, error)
-	path           string
-	body           string
-	validRequest   bool
-	status         int
-	save           func(context.Context, store.UserID, store.Draft) (store.Design, error)
-	get            func(context.Context, store.UserID, store.DesignID) (store.Design, error)
-	list           func(context.Context, store.UserID) ([]store.DesignSummary, error)
-	delete         func(context.Context, store.UserID, store.DesignID) error
-	copy           func(context.Context, store.UserID, store.DesignID) (store.Design, error)
-	publish        func(context.Context, store.UserID, store.DesignID, store.PublicName) (store.PatternID, error)
-	unpublish      func(context.Context, store.UserID, store.DesignID) (store.PatternID, error)
-	listPatterns   func(context.Context) ([]store.PatternSummary, error)
-	getPattern     func(context.Context, store.UserID, store.PatternID) (store.Pattern, error)
-	addPattern     func(context.Context, store.UserID, store.PatternID) (store.Design, error)
-	createMaterial func(context.Context, store.UserID, store.MaterialInput) (store.Material, error)
-	listMaterials  func(context.Context, store.UserID) ([]store.Material, error)
-	updateMaterial func(context.Context, store.UserID, store.MaterialID, store.MaterialInput) (store.Material, error)
-	deleteMaterial func(context.Context, store.UserID, store.MaterialID) error
-	createPrice    func(context.Context, store.UserID, store.PriceKey, store.Cents) (store.Price, error)
-	listPrices     func(context.Context, store.UserID) ([]store.Price, error)
-	updatePrice    func(context.Context, store.UserID, store.PriceID, store.Cents) (store.Price, error)
-	deletePrice    func(context.Context, store.UserID, store.PriceID) error
-	optimize       func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error)
+	name            string
+	checks          []server.Check
+	auth            func(*http.Request) (store.ClerkUserID, error)
+	ensure          func(context.Context, store.ClerkUserID) (store.UserID, error)
+	display         func(context.Context, store.ClerkUserID) (string, error)
+	publicName      func(context.Context, store.ClerkUserID) (store.PublicName, error)
+	path            string
+	body            string
+	validRequest    bool
+	status          int
+	save            func(context.Context, store.UserID, store.Draft) (store.Design, error)
+	get             func(context.Context, store.UserID, store.DesignID) (store.Design, error)
+	list            func(context.Context, store.UserID) ([]store.DesignSummary, error)
+	delete          func(context.Context, store.UserID, store.DesignID) error
+	copy            func(context.Context, store.UserID, store.DesignID) (store.Design, error)
+	publish         func(context.Context, store.UserID, store.DesignID, store.PublicName) (store.PatternID, error)
+	unpublish       func(context.Context, store.UserID, store.DesignID) (store.PatternID, error)
+	listPatterns    func(context.Context) ([]store.PatternSummary, error)
+	getPattern      func(context.Context, store.UserID, store.PatternID) (store.Pattern, error)
+	addPattern      func(context.Context, store.UserID, store.PatternID) (store.Design, error)
+	createMaterial  func(context.Context, store.UserID, store.MaterialInput) (store.Material, error)
+	listMaterials   func(context.Context, store.UserID) ([]store.Material, error)
+	updateMaterial  func(context.Context, store.UserID, store.MaterialID, store.MaterialInput) (store.Material, error)
+	deleteMaterial  func(context.Context, store.UserID, store.MaterialID) error
+	createPrice     func(context.Context, store.UserID, store.PriceKey, store.Cents) (store.Price, error)
+	listPrices      func(context.Context, store.UserID) ([]store.Price, error)
+	updatePrice     func(context.Context, store.UserID, store.PriceID, store.Cents) (store.Price, error)
+	deletePrice     func(context.Context, store.UserID, store.PriceID) error
+	optimize        func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error)
+	getOptimization func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error)
 }
 
 var exchanges = map[string][]exchange{
@@ -285,8 +286,8 @@ var exchanges = map[string][]exchange{
 			validRequest: true,
 			status:       http.StatusOK,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-				return store.OptimizeResult{Flags: resolvedFlags("", "nominal")}, nil
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return sampleSucceededRun(), nil
 			},
 		},
 		{
@@ -296,8 +297,8 @@ var exchanges = map[string][]exchange{
 			validRequest: true,
 			status:       http.StatusOK,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-				return store.OptimizeResult{Flags: resolvedFlags("0.125", "actual")}, nil
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return sampleSucceededRun(), nil
 			},
 		},
 		{
@@ -309,18 +310,81 @@ var exchanges = map[string][]exchange{
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
 		},
 		{
+			name:         "empty design",
+			path:         "/v1/designs/00000000-0000-4000-8000-000000000001/optimize",
+			validRequest: true,
+			status:       http.StatusBadRequest,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return sampleFailedRun(store.FailureEmptyDesign, nil), nil
+			},
+		},
+		{
+			name:         "missing prices",
+			path:         "/v1/designs/00000000-0000-4000-8000-000000000001/optimize",
+			validRequest: true,
+			status:       http.StatusUnprocessableEntity,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return sampleFailedRun(store.FailureMissingPrices, []store.PriceGap{{
+					Material: mustMaterial("00000000-0000-4000-8000-000000000002"),
+					Length:   mustLength("96"),
+				}}), nil
+			},
+		},
+		{
+			name:         "infeasible",
+			path:         "/v1/designs/00000000-0000-4000-8000-000000000001/optimize",
+			validRequest: true,
+			status:       http.StatusUnprocessableEntity,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return sampleFailedRun(store.FailureInfeasible, nil), nil
+			},
+		},
+		{
 			name:         "missing design",
 			path:         "/v1/designs/00000000-0000-4000-8000-000000000001/optimize",
 			validRequest: true,
 			status:       http.StatusNotFound,
 			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
-			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
-				return store.OptimizeResult{}, store.ErrNotFound
+			optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
+				return store.Run{}, store.ErrNotFound
 			},
 		},
 		{
 			name:   "no session",
 			path:   "/v1/designs/00000000-0000-4000-8000-000000000001/optimize",
+			status: http.StatusUnauthorized,
+			auth: func(*http.Request) (store.ClerkUserID, error) {
+				return store.ClerkUserID{}, clerkauth.ErrUnauthenticated
+			},
+		},
+	},
+	"getOptimization": {
+		{
+			name:         "owner",
+			path:         "/v1/optimizations/00000000-0000-4000-8000-0000000000aa",
+			validRequest: true,
+			status:       http.StatusOK,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			getOptimization: func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+				return sampleSucceededRun(), nil
+			},
+		},
+		{
+			name:         "missing",
+			path:         "/v1/optimizations/00000000-0000-4000-8000-0000000000aa",
+			validRequest: true,
+			status:       http.StatusNotFound,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			getOptimization: func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+				return store.Run{}, store.ErrNotFound
+			},
+		},
+		{
+			name:   "no session",
+			path:   "/v1/optimizations/00000000-0000-4000-8000-0000000000aa",
 			status: http.StatusUnauthorized,
 			auth: func(*http.Request) (store.ClerkUserID, error) {
 				return store.ClerkUserID{}, clerkauth.ErrUnauthenticated
@@ -509,24 +573,72 @@ var exchanges = map[string][]exchange{
 	}},
 }
 
-func resolvedFlags(kerf, basis string) store.OptimizeFlags {
-	var length solver.Length
-	if kerf != "" {
-		parsed, err := solver.ParseLength(kerf)
-		if err != nil {
-			panic(err)
-		}
-		length = parsed
-	}
-	parsedBasis, err := store.ParseDimensionBasis(basis)
+func sampleSucceededRun() store.Run {
+	length := mustLength("96")
+	run, err := store.NewSucceededRun(sampleRunMeta(), store.Result{
+		Purchases: []store.Purchase{{
+			Material:  mustMaterial("00000000-0000-4000-8000-000000000002"),
+			Length:    length,
+			Count:     1,
+			UnitCents: 800,
+			LineCents: 800,
+		}},
+		Groups: []store.ResultGroup{{
+			Status:    "exact",
+			CostCents: 800,
+			Boards:    []store.BoardCut{},
+		}},
+	}, 800)
 	if err != nil {
 		panic(err)
 	}
-	flags, err := store.NewOptimizeFlags(length, parsedBasis)
+	return run
+}
+
+func sampleFailedRun(code store.FailureCode, gaps []store.PriceGap) store.Run {
+	run, err := store.NewFailedRun(sampleRunMeta(), store.Failure{Code: code, Gaps: gaps})
 	if err != nil {
 		panic(err)
 	}
-	return flags
+	return run
+}
+
+func sampleRunMeta() store.RunMeta {
+	id, err := store.ParseOptimizationRunID("00000000-0000-4000-8000-0000000000aa")
+	if err != nil {
+		panic(err)
+	}
+	design, err := store.ParseDesignID("00000000-0000-4000-8000-000000000001")
+	if err != nil {
+		panic(err)
+	}
+	hash, err := store.ParseInputHash(strings.Repeat("ab", 32))
+	if err != nil {
+		panic(err)
+	}
+	return store.RunMeta{
+		ID:       id,
+		Design:   design,
+		Input:    hash,
+		Created:  time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Finished: time.Date(2026, 1, 2, 3, 4, 6, 0, time.UTC),
+	}
+}
+
+func mustMaterial(raw string) store.MaterialID {
+	id, err := store.ParseMaterialID(raw)
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
+func mustLength(raw string) solver.Length {
+	length, err := solver.ParseLength(raw)
+	if err != nil {
+		panic(err)
+	}
+	return length
 }
 
 func sampleDesign(version int32) store.Design {
@@ -931,9 +1043,16 @@ func newStack(t *testing.T, c exchange) http.Handler {
 	}
 	optimize := c.optimize
 	if optimize == nil {
-		optimize = func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		optimize = func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
 			t.Fatal("optimize was called")
-			return store.OptimizeResult{}, nil
+			return store.Run{}, nil
+		}
+	}
+	getOptimization := c.getOptimization
+	if getOptimization == nil {
+		getOptimization = func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+			t.Fatal("get optimization was called")
+			return store.Run{}, nil
 		}
 	}
 	checks := c.checks
@@ -965,6 +1084,7 @@ func newStack(t *testing.T, c exchange) http.Handler {
 		UpdatePrice:        updatePrice,
 		DeletePrice:        deletePrice,
 		Optimize:           optimize,
+		GetOptimization:    getOptimization,
 	})
 	if err != nil {
 		t.Fatal(err)

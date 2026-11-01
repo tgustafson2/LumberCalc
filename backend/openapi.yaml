@@ -467,6 +467,9 @@ paths:
         Kerf is the saw gap along the board.
         Kerf is not applied to thickness or width.
         This call does not write the design.
+        This call stores one finished optimization run and returns that run.
+        An empty design is a failed run with errorCode empty_design and HTTP 400.
+        GET /v1/optimizations/{id} returns that run to the owner.
       requestBody:
         required: false
         content:
@@ -475,17 +478,20 @@ paths:
               $ref: "#/components/schemas/OptimizeRequest"
       responses:
         "200":
-          description: The resolved kerf and dimension basis. kerfInches is null when the kerf is zero.
+          description: The run succeeded. The body has totalCostCents and result.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/OptimizeFlags"
+                $ref: "#/components/schemas/SucceededOptimizationRun"
         "400":
-          description: The body is not a flag overlay.
+          description: >
+            The body is not a flag overlay, or the design has no pieces.
+            A bad overlay is an Error document and stores no row.
+            An empty design is a failed run with errorCode empty_design.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Error"
+                $ref: "#/components/schemas/OptimizeBadRequest"
         "401":
           description: The request has no valid session.
           headers:
@@ -504,8 +510,62 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          description: >
+            The run failed with errorCode missing_prices or infeasible.
+            missing_prices lists errorDetail pairs of materialId and lengthIn.
+            infeasible has errorDetail null.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FailedOptimizationRun"
         "500":
-          description: The flags were not resolved.
+          description: The run was not stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /v1/optimizations/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getOptimization
+      tags: [v1]
+      description: >
+        Returns one finished optimization run to its owner.
+        A missing id, another owner's id, a malformed id, and a pending id are HTTP 404.
+      responses:
+        "200":
+          description: The finished run.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OptimizationRun"
+        "401":
+          description: The request has no valid session.
+          headers:
+            WWW-Authenticate:
+              required: true
+              schema:
+                type: string
+                enum: [Bearer]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The id is not a uuid, no finished run has this id for this owner, or the run is still pending.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The run was not loaded.
           content:
             application/json:
               schema:
@@ -1387,26 +1447,188 @@ components:
           description: The saw gap along the board, in inches. Kerf is not applied to thickness or width.
         dimensionBasis:
           $ref: "#/components/schemas/DimensionBasis"
-    OptimizeFlags:
+    OptimizeBadRequest:
+      oneOf:
+        - $ref: "#/components/schemas/Error"
+        - $ref: "#/components/schemas/FailedOptimizationRun"
+    OptimizationRun:
+      oneOf:
+        - $ref: "#/components/schemas/SucceededOptimizationRun"
+        - $ref: "#/components/schemas/FailedOptimizationRun"
+      discriminator:
+        propertyName: status
+        mapping:
+          succeeded: "#/components/schemas/SucceededOptimizationRun"
+          failed: "#/components/schemas/FailedOptimizationRun"
+    SucceededOptimizationRun:
       type: object
       additionalProperties: false
-      required: [useKerf, kerfInches, dimensionBasis]
-      description: The resolved kerf and dimension basis. kerfInches is null when the kerf is zero.
+      required: [id, designId, status, createdAt, finishedAt, totalCostCents, result]
       properties:
-        useKerf:
-          type: boolean
-        kerfInches:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+        designId:
+          type: string
+          format: uuid
+          x-go-type: string
+        status:
+          type: string
+          enum: [succeeded]
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        totalCostCents:
+          type: integer
+          minimum: 0
+        result:
+          $ref: "#/components/schemas/OptimizationResult"
+    FailedOptimizationRun:
+      type: object
+      additionalProperties: false
+      required: [id, designId, status, createdAt, finishedAt, errorCode, errorDetail]
+      properties:
+        id:
+          type: string
+          format: uuid
+          x-go-type: string
+        designId:
+          type: string
+          format: uuid
+          x-go-type: string
+        status:
+          type: string
+          enum: [failed]
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        errorCode:
+          type: string
+          enum: [empty_design, missing_prices, infeasible]
+        errorDetail:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/PriceGap"
+    OptimizationResult:
+      type: object
+      additionalProperties: false
+      required: [purchases, groups]
+      properties:
+        purchases:
+          type: array
+          items:
+            $ref: "#/components/schemas/PurchaseLine"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/OptimizationGroup"
+    PurchaseLine:
+      type: object
+      additionalProperties: false
+      required: [materialId, lengthIn, count, unitCents, lineCents]
+      properties:
+        materialId:
+          type: string
+          format: uuid
+          x-go-type: string
+        lengthIn:
           type: number
           minimum: 0
-          exclusiveMinimum: true
-          nullable: true
-          x-go-type: json.Number
-          x-go-type-import:
-            path: encoding/json
-            name: Number
-          description: The saw gap along the board, in inches. Kerf is not applied to thickness or width. Null when the kerf is zero.
-        dimensionBasis:
-          $ref: "#/components/schemas/DimensionBasis"
+        count:
+          type: integer
+          minimum: 1
+        unitCents:
+          type: integer
+          minimum: 0
+        lineCents:
+          type: integer
+          minimum: 0
+    OptimizationGroup:
+      type: object
+      additionalProperties: false
+      required: [section, status, costCents, wasteIn, boards]
+      properties:
+        section:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum: [exact, feasible]
+        costCents:
+          type: integer
+          minimum: 0
+        wasteIn:
+          type: number
+          minimum: 0
+        boards:
+          type: array
+          items:
+            $ref: "#/components/schemas/OptimizationBoard"
+    OptimizationBoard:
+      type: object
+      additionalProperties: false
+      required: [materialId, lengthIn, count, leftoverIn, kept, cuts]
+      properties:
+        materialId:
+          type: string
+          format: uuid
+          x-go-type: string
+        lengthIn:
+          type: number
+          minimum: 0
+        count:
+          type: integer
+          minimum: 1
+        leftoverIn:
+          type: number
+          minimum: 0
+        kept:
+          type: boolean
+        cuts:
+          type: array
+          items:
+            $ref: "#/components/schemas/OptimizationCut"
+    OptimizationCut:
+      type: object
+      additionalProperties: false
+      required: [pieceId, index, of, spanIn, jointIn]
+      properties:
+        pieceId:
+          type: string
+          format: uuid
+          x-go-type: string
+        index:
+          type: integer
+          minimum: 0
+        of:
+          type: integer
+          minimum: 1
+        spanIn:
+          type: number
+          minimum: 0
+        jointIn:
+          type: number
+          minimum: 0
+    PriceGap:
+      type: object
+      additionalProperties: false
+      required: [materialId, lengthIn]
+      properties:
+        materialId:
+          type: string
+          format: uuid
+          x-go-type: string
+        lengthIn:
+          type: number
+          minimum: 0
     MaterialWrite:
       type: object
       additionalProperties: false

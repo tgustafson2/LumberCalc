@@ -85,9 +85,13 @@ func TestHealthAndReadyStayPublicWhileV1RequiresASession(t *testing.T) {
 		DeletePrice: func(context.Context, store.UserID, store.PriceID) error {
 			return store.ErrPriceNotFound
 		},
-		Optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.OptimizeResult, error) {
+		Optimize: func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error) {
 			t.Fatal("optimize was called")
-			return store.OptimizeResult{}, nil
+			return store.Run{}, nil
+		},
+		GetOptimization: func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error) {
+			t.Fatal("get optimization was called")
+			return store.Run{}, nil
 		},
 	})
 	if err != nil {

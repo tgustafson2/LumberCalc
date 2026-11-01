@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -10,6 +11,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"lumbercalc/backend/internal/dbtest"
 	"lumbercalc/backend/internal/store"
@@ -44,6 +47,7 @@ func TestGetMeReturnsTheUserRowID(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -102,6 +106,7 @@ func TestGetMaterialsReturnsTheSystemCatalog(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -230,6 +235,7 @@ func TestForeignAndDeletedDesignsMatchAMissingID(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -416,6 +422,7 @@ func TestUnpublishThenPublishKeepsThePatternID(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -527,6 +534,7 @@ func TestAddPatternThenGetTheDesign(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -597,13 +605,14 @@ func TestAddPatternThenGetTheDesign(t *testing.T) {
 	assertNotFound(t, callJSON(h, http.MethodGet, "/v1/designs/"+clone.Id, ""))
 }
 
-func TestOptimizeEmptyDesignResolvesCallerSettings(t *testing.T) {
+func TestOptimizeReturnsTheFinishedRun(t *testing.T) {
 	pool := dbtest.Migrated(t)
 	st := store.New(pool)
+	clerk := "user_optimize_http"
 	h, err := New(Deps{
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Authenticate: func(*http.Request) (store.ClerkUserID, error) {
-			return mustClerk(t, "user_optimize_http"), nil
+			return mustClerk(t, clerk), nil
 		},
 		EnsureUser: st.EnsureUser,
 		DisplayName: func(context.Context, store.ClerkUserID) (string, error) {
@@ -625,6 +634,7 @@ func TestOptimizeEmptyDesignResolvesCallerSettings(t *testing.T) {
 		UpdatePrice:        st.UpdatePrice,
 		DeletePrice:        st.DeletePrice,
 		Optimize:           st.Optimize,
+		GetOptimization:    st.GetOptimization,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: st.ListPublicPatterns,
 		GetPattern:         st.GetPattern,
@@ -633,6 +643,25 @@ func TestOptimizeEmptyDesignResolvesCallerSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
+	owner, err := st.EnsureUser(ctx, mustClerk(t, clerk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := st.ListMaterials(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var twoByFour store.MaterialID
+	for _, row := range listed {
+		if row.System && row.Name.String() == "2x4" {
+			twoByFour = row.ID
+		}
+	}
+	if twoByFour == (store.MaterialID{}) {
+		t.Fatal("no system 2x4")
+	}
+
 	created := callJSON(h, http.MethodPost, "/v1/designs", `{"name":"Bench"}`)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", created.Code, created.Body.String())
@@ -641,14 +670,85 @@ func TestOptimizeEmptyDesignResolvesCallerSettings(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &design); err != nil {
 		t.Fatal(err)
 	}
-	got := callJSON(h, http.MethodPost, "/v1/designs/"+design.Id+"/optimize", "")
-	assertStatus(t, got, http.StatusOK, "")
-	if strings.TrimSpace(got.Body.String()) != `{"useKerf":false,"kerfInches":null,"dimensionBasis":"nominal"}` {
-		t.Fatalf("body = %s", got.Body.String())
+	bad := callJSON(h, http.MethodPost, "/v1/designs/"+design.Id+"/optimize", `{"nope":true}`)
+	assertStatus(t, bad, http.StatusBadRequest, "bad request")
+	if n := optimizationRows(t, pool, design.Id); n != 0 {
+		t.Fatalf("rows after a bad body = %d, want 0", n)
 	}
-	got = callJSON(h, http.MethodPost, "/v1/designs/"+design.Id+"/optimize", `{"dimensionBasis":"actual"}`)
-	assertStatus(t, got, http.StatusOK, "")
-	if strings.TrimSpace(got.Body.String()) != `{"useKerf":false,"kerfInches":null,"dimensionBasis":"actual"}` {
-		t.Fatalf("body = %s", got.Body.String())
+
+	empty := callJSON(h, http.MethodPost, "/v1/designs/"+design.Id+"/optimize", "")
+	if empty.Code != http.StatusBadRequest || !strings.Contains(empty.Body.String(), `"errorCode":"empty_design"`) {
+		t.Fatalf("empty %d %s", empty.Code, empty.Body.String())
 	}
+	var failed struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(empty.Body.Bytes(), &failed); err != nil {
+		t.Fatal(err)
+	}
+	got := callJSON(h, http.MethodGet, "/v1/optimizations/"+failed.ID, "")
+	if got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != strings.TrimSpace(empty.Body.String()) {
+		t.Fatalf("get %d %s", got.Code, got.Body.String())
+	}
+	clerk = "user_optimize_http_other"
+	other := callJSON(h, http.MethodGet, "/v1/optimizations/"+failed.ID, "")
+	assertStatus(t, other, http.StatusNotFound, "not found")
+	clerk = "user_optimize_http"
+
+	gaps := savePieceDesign(t, st, owner, "Gaps", twoByFour, "30", true)
+	missing := callJSON(h, http.MethodPost, "/v1/designs/"+gaps.String()+"/optimize", "")
+	if missing.Code != http.StatusUnprocessableEntity || !strings.Contains(missing.Body.String(), `"errorCode":"missing_prices"`) || !strings.Contains(missing.Body.String(), `"lengthIn":30`) {
+		t.Fatalf("missing %d %s", missing.Code, missing.Body.String())
+	}
+
+	cents, err := store.ParseCents("800")
+	if err != nil {
+		t.Fatal(err)
+	}
+	length, err := store.ParseInches("96")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreatePrice(ctx, owner, store.PriceKey{Material: twoByFour, Length: length}, cents); err != nil {
+		t.Fatal(err)
+	}
+	long := savePieceDesign(t, st, owner, "Long", twoByFour, "168", true)
+	infeasible := callJSON(h, http.MethodPost, "/v1/designs/"+long.String()+"/optimize", "")
+	if infeasible.Code != http.StatusUnprocessableEntity || !strings.Contains(infeasible.Body.String(), `"errorCode":"infeasible"`) || !strings.Contains(infeasible.Body.String(), `"errorDetail":null`) {
+		t.Fatalf("infeasible %d %s", infeasible.Code, infeasible.Body.String())
+	}
+
+	short := savePieceDesign(t, st, owner, "Short", twoByFour, "30", true)
+	ok := callJSON(h, http.MethodPost, "/v1/designs/"+short.String()+"/optimize", "")
+	if ok.Code != http.StatusOK || !strings.Contains(ok.Body.String(), `"totalCostCents":800`) || !strings.Contains(ok.Body.String(), `"purchases"`) || !strings.Contains(ok.Body.String(), `"groups"`) {
+		t.Fatalf("success %d %s", ok.Code, ok.Body.String())
+	}
+}
+
+func savePieceDesign(t *testing.T, st *store.Store, owner store.UserID, name string, material store.MaterialID, length string, continuous bool) store.DesignID {
+	t.Helper()
+	raw := fmt.Sprintf(`{"schemaVersion":1,"units":"in","pieces":[{"id":"00000000-0000-4000-8000-000000000201","name":"piece","materialId":"%s","lengthIn":%s,"continuity":{"x":%t,"y":false,"z":false},"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}}],"connections":[]}`, material.String(), length, continuous)
+	var doc store.Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := store.ParseName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	design, err := st.Save(context.Background(), owner, store.CreateDraft{Name: parsed, Document: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return design.ID
+}
+
+func optimizationRows(t *testing.T, pool *pgxpool.Pool, designID string) int {
+	t.Helper()
+	var n int
+	err := pool.QueryRow(context.Background(), `SELECT count(*) FROM optimization_runs WHERE design_id = $1`, designID).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

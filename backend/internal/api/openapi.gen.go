@@ -5,9 +5,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"lumbercalc/backend/internal/store"
+
+	"github.com/oapi-codegen/runtime"
 )
 
 const (
@@ -26,6 +29,75 @@ func (e DimensionBasis) Valid() bool {
 	case DimensionBasisActual:
 		return true
 	case DimensionBasisNominal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FailedOptimizationRunErrorCode.
+const (
+	FailedOptimizationRunErrorCodeEmptyDesign   FailedOptimizationRunErrorCode = "empty_design"
+	FailedOptimizationRunErrorCodeInfeasible    FailedOptimizationRunErrorCode = "infeasible"
+	FailedOptimizationRunErrorCodeMissingPrices FailedOptimizationRunErrorCode = "missing_prices"
+)
+
+// Valid indicates whether the value is a known member of the FailedOptimizationRunErrorCode enum.
+func (e FailedOptimizationRunErrorCode) Valid() bool {
+	switch e {
+	case FailedOptimizationRunErrorCodeEmptyDesign:
+		return true
+	case FailedOptimizationRunErrorCodeInfeasible:
+		return true
+	case FailedOptimizationRunErrorCodeMissingPrices:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FailedOptimizationRunStatus.
+const (
+	FailedOptimizationRunStatusFailed FailedOptimizationRunStatus = "failed"
+)
+
+// Valid indicates whether the value is a known member of the FailedOptimizationRunStatus enum.
+func (e FailedOptimizationRunStatus) Valid() bool {
+	switch e {
+	case FailedOptimizationRunStatusFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OptimizationGroupStatus.
+const (
+	OptimizationGroupStatusExact    OptimizationGroupStatus = "exact"
+	OptimizationGroupStatusFeasible OptimizationGroupStatus = "feasible"
+)
+
+// Valid indicates whether the value is a known member of the OptimizationGroupStatus enum.
+func (e OptimizationGroupStatus) Valid() bool {
+	switch e {
+	case OptimizationGroupStatusExact:
+		return true
+	case OptimizationGroupStatusFeasible:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SucceededOptimizationRunStatus.
+const (
+	SucceededOptimizationRunStatusSucceeded SucceededOptimizationRunStatus = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the SucceededOptimizationRunStatus enum.
+func (e SucceededOptimizationRunStatus) Valid() bool {
+	switch e {
+	case SucceededOptimizationRunStatusSucceeded:
 		return true
 	default:
 		return false
@@ -81,6 +153,23 @@ type DesignSummary struct {
 
 // DimensionBasis defines model for DimensionBasis.
 type DimensionBasis string
+
+// FailedOptimizationRun defines model for FailedOptimizationRun.
+type FailedOptimizationRun struct {
+	CreatedAt   time.Time                      `json:"createdAt"`
+	DesignId    string                         `json:"designId"`
+	ErrorCode   FailedOptimizationRunErrorCode `json:"errorCode"`
+	ErrorDetail *[]PriceGap                    `json:"errorDetail"`
+	FinishedAt  time.Time                      `json:"finishedAt"`
+	Id          string                         `json:"id"`
+	Status      FailedOptimizationRunStatus    `json:"status"`
+}
+
+// FailedOptimizationRunErrorCode defines model for FailedOptimizationRun.ErrorCode.
+type FailedOptimizationRunErrorCode string
+
+// FailedOptimizationRunStatus defines model for FailedOptimizationRun.Status.
+type FailedOptimizationRunStatus string
 
 // Inches Exact inches. The numeric value stays exact. An exponent form can come back as a plain decimal.
 type Inches = json.Number
@@ -145,13 +234,46 @@ type Me struct {
 	UserId      string `json:"user_id"`
 }
 
-// OptimizeFlags The resolved kerf and dimension basis. kerfInches is null when the kerf is zero.
-type OptimizeFlags struct {
-	DimensionBasis DimensionBasis `json:"dimensionBasis"`
+// OptimizationBoard defines model for OptimizationBoard.
+type OptimizationBoard struct {
+	Count      int               `json:"count"`
+	Cuts       []OptimizationCut `json:"cuts"`
+	Kept       bool              `json:"kept"`
+	LeftoverIn float32           `json:"leftoverIn"`
+	LengthIn   float32           `json:"lengthIn"`
+	MaterialId string            `json:"materialId"`
+}
 
-	// KerfInches The saw gap along the board, in inches. Kerf is not applied to thickness or width. Null when the kerf is zero.
-	KerfInches *json.Number `json:"kerfInches"`
-	UseKerf    bool         `json:"useKerf"`
+// OptimizationCut defines model for OptimizationCut.
+type OptimizationCut struct {
+	Index   int     `json:"index"`
+	JointIn float32 `json:"jointIn"`
+	Of      int     `json:"of"`
+	PieceId string  `json:"pieceId"`
+	SpanIn  float32 `json:"spanIn"`
+}
+
+// OptimizationGroup defines model for OptimizationGroup.
+type OptimizationGroup struct {
+	Boards    []OptimizationBoard     `json:"boards"`
+	CostCents int                     `json:"costCents"`
+	Section   string                  `json:"section"`
+	Status    OptimizationGroupStatus `json:"status"`
+	WasteIn   float32                 `json:"wasteIn"`
+}
+
+// OptimizationGroupStatus defines model for OptimizationGroup.Status.
+type OptimizationGroupStatus string
+
+// OptimizationResult defines model for OptimizationResult.
+type OptimizationResult struct {
+	Groups    []OptimizationGroup `json:"groups"`
+	Purchases []PurchaseLine      `json:"purchases"`
+}
+
+// OptimizationRun defines model for OptimizationRun.
+type OptimizationRun struct {
+	union json.RawMessage
 }
 
 // OptimizeRequest An omitted axis uses the caller settings. useKerf true requires kerfInches greater than zero. useKerf false requires kerfInches omitted or null.
@@ -219,6 +341,12 @@ type PriceCreate struct {
 	PriceCents Cents `json:"priceCents"`
 }
 
+// PriceGap defines model for PriceGap.
+type PriceGap struct {
+	LengthIn   float32 `json:"lengthIn"`
+	MaterialId string  `json:"materialId"`
+}
+
 // PriceUpdate defines model for PriceUpdate.
 type PriceUpdate struct {
 	// PriceCents Whole cents. Zero is valid.
@@ -228,6 +356,15 @@ type PriceUpdate struct {
 // PublishedPattern defines model for PublishedPattern.
 type PublishedPattern struct {
 	Id string `json:"id"`
+}
+
+// PurchaseLine defines model for PurchaseLine.
+type PurchaseLine struct {
+	Count      int     `json:"count"`
+	LengthIn   float32 `json:"lengthIn"`
+	LineCents  int     `json:"lineCents"`
+	MaterialId string  `json:"materialId"`
+	UnitCents  int     `json:"unitCents"`
 }
 
 // ReplaceDesignRequest defines model for ReplaceDesignRequest.
@@ -243,6 +380,20 @@ type ReplaceDesignRequest struct {
 	// Version The designs.version value from the last read. The server compares this integer. A match stores version plus 1.
 	Version int `json:"version"`
 }
+
+// SucceededOptimizationRun defines model for SucceededOptimizationRun.
+type SucceededOptimizationRun struct {
+	CreatedAt      time.Time                      `json:"createdAt"`
+	DesignId       string                         `json:"designId"`
+	FinishedAt     time.Time                      `json:"finishedAt"`
+	Id             string                         `json:"id"`
+	Result         OptimizationResult             `json:"result"`
+	Status         SucceededOptimizationRunStatus `json:"status"`
+	TotalCostCents int                            `json:"totalCostCents"`
+}
+
+// SucceededOptimizationRunStatus defines model for SucceededOptimizationRun.Status.
+type SucceededOptimizationRunStatus string
 
 // bearerContextKey is the context key for bearer security scheme
 type bearerContextKey string
@@ -267,3 +418,92 @@ type CreatePriceJSONRequestBody = PriceCreate
 
 // UpdatePriceJSONRequestBody defines body for UpdatePrice for application/json ContentType.
 type UpdatePriceJSONRequestBody = PriceUpdate
+
+// AsSucceededOptimizationRun returns the union data inside the OptimizationRun as a SucceededOptimizationRun
+func (t OptimizationRun) AsSucceededOptimizationRun() (SucceededOptimizationRun, error) {
+	var body SucceededOptimizationRun
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromSucceededOptimizationRun overwrites any union data inside the OptimizationRun as the provided SucceededOptimizationRun
+func (t *OptimizationRun) FromSucceededOptimizationRun(v SucceededOptimizationRun) error {
+	v.Status = "succeeded"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeSucceededOptimizationRun performs a merge with any union data inside the OptimizationRun, using the provided SucceededOptimizationRun
+func (t *OptimizationRun) MergeSucceededOptimizationRun(v SucceededOptimizationRun) error {
+	v.Status = "succeeded"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsFailedOptimizationRun returns the union data inside the OptimizationRun as a FailedOptimizationRun
+func (t OptimizationRun) AsFailedOptimizationRun() (FailedOptimizationRun, error) {
+	var body FailedOptimizationRun
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromFailedOptimizationRun overwrites any union data inside the OptimizationRun as the provided FailedOptimizationRun
+func (t *OptimizationRun) FromFailedOptimizationRun(v FailedOptimizationRun) error {
+	v.Status = "failed"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeFailedOptimizationRun performs a merge with any union data inside the OptimizationRun, using the provided FailedOptimizationRun
+func (t *OptimizationRun) MergeFailedOptimizationRun(v FailedOptimizationRun) error {
+	v.Status = "failed"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t OptimizationRun) Discriminator() (string, error) {
+	var discriminator struct {
+		Discriminator string `json:"status"`
+	}
+	err := json.Unmarshal(t.union, &discriminator)
+	return discriminator.Discriminator, err
+}
+
+func (t OptimizationRun) ValueByDiscriminator() (interface{}, error) {
+	discriminator, err := t.Discriminator()
+	if err != nil {
+		return nil, err
+	}
+	switch discriminator {
+	case "failed":
+		return t.AsFailedOptimizationRun()
+	case "succeeded":
+		return t.AsSucceededOptimizationRun()
+	default:
+		return nil, errors.New("unknown discriminator value: " + discriminator)
+	}
+}
+
+func (t OptimizationRun) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *OptimizationRun) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}

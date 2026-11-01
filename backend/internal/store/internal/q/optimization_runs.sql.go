@@ -11,38 +11,140 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const insertSucceededOptimizationRun = `-- name: InsertSucceededOptimizationRun :one
-INSERT INTO optimization_runs (
-    owner_id, design_id, input_hash, status, result, total_cost_cents, finished_at
-) VALUES (
-    $1, $2, $3, 'succeeded',
-    $4, $5, now()
-)
+const deletePendingOptimizationRun = `-- name: DeletePendingOptimizationRun :execrows
+DELETE FROM optimization_runs
+WHERE id = $1 AND status = 'pending'
+`
+
+func (q *Queries) DeletePendingOptimizationRun(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePendingOptimizationRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishFailedOptimizationRun = `-- name: FinishFailedOptimizationRun :one
+UPDATE optimization_runs
+SET status = 'failed',
+    error_code = $1,
+    error_detail = $2,
+    finished_at = now()
+WHERE id = $3 AND status = 'pending'
+RETURNING id, finished_at
+`
+
+type FinishFailedOptimizationRunParams struct {
+	ErrorCode   pgtype.Text
+	ErrorDetail []byte
+	ID          pgtype.UUID
+}
+
+type FinishFailedOptimizationRunRow struct {
+	ID         pgtype.UUID
+	FinishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) FinishFailedOptimizationRun(ctx context.Context, arg FinishFailedOptimizationRunParams) (FinishFailedOptimizationRunRow, error) {
+	row := q.db.QueryRow(ctx, finishFailedOptimizationRun, arg.ErrorCode, arg.ErrorDetail, arg.ID)
+	var i FinishFailedOptimizationRunRow
+	err := row.Scan(&i.ID, &i.FinishedAt)
+	return i, err
+}
+
+const finishSucceededOptimizationRun = `-- name: FinishSucceededOptimizationRun :one
+UPDATE optimization_runs
+SET status = 'succeeded',
+    result = $1,
+    total_cost_cents = $2,
+    finished_at = now()
+WHERE id = $3 AND status = 'pending'
+RETURNING id, finished_at
+`
+
+type FinishSucceededOptimizationRunParams struct {
+	Result         []byte
+	TotalCostCents pgtype.Int4
+	ID             pgtype.UUID
+}
+
+type FinishSucceededOptimizationRunRow struct {
+	ID         pgtype.UUID
+	FinishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) FinishSucceededOptimizationRun(ctx context.Context, arg FinishSucceededOptimizationRunParams) (FinishSucceededOptimizationRunRow, error) {
+	row := q.db.QueryRow(ctx, finishSucceededOptimizationRun, arg.Result, arg.TotalCostCents, arg.ID)
+	var i FinishSucceededOptimizationRunRow
+	err := row.Scan(&i.ID, &i.FinishedAt)
+	return i, err
+}
+
+const getFinishedOptimizationRun = `-- name: GetFinishedOptimizationRun :one
+SELECT id, design_id, input_hash, status, result, total_cost_cents,
+       error_code, error_detail, created_at, finished_at
+FROM optimization_runs
+WHERE id = $1
+  AND owner_id = $2
+  AND status IN ('succeeded', 'failed')
+`
+
+type GetFinishedOptimizationRunParams struct {
+	ID      pgtype.UUID
+	OwnerID pgtype.UUID
+}
+
+type GetFinishedOptimizationRunRow struct {
+	ID             pgtype.UUID
+	DesignID       pgtype.UUID
+	InputHash      string
+	Status         string
+	Result         []byte
+	TotalCostCents pgtype.Int4
+	ErrorCode      pgtype.Text
+	ErrorDetail    []byte
+	CreatedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
+func (q *Queries) GetFinishedOptimizationRun(ctx context.Context, arg GetFinishedOptimizationRunParams) (GetFinishedOptimizationRunRow, error) {
+	row := q.db.QueryRow(ctx, getFinishedOptimizationRun, arg.ID, arg.OwnerID)
+	var i GetFinishedOptimizationRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.DesignID,
+		&i.InputHash,
+		&i.Status,
+		&i.Result,
+		&i.TotalCostCents,
+		&i.ErrorCode,
+		&i.ErrorDetail,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const insertPendingOptimizationRun = `-- name: InsertPendingOptimizationRun :one
+INSERT INTO optimization_runs (owner_id, design_id, input_hash, status)
+VALUES ($1, $2, $3, 'pending')
 RETURNING id, created_at
 `
 
-type InsertSucceededOptimizationRunParams struct {
-	OwnerID        pgtype.UUID
-	DesignID       pgtype.UUID
-	InputHash      string
-	Result         []byte
-	TotalCostCents pgtype.Int4
+type InsertPendingOptimizationRunParams struct {
+	OwnerID   pgtype.UUID
+	DesignID  pgtype.UUID
+	InputHash string
 }
 
-type InsertSucceededOptimizationRunRow struct {
+type InsertPendingOptimizationRunRow struct {
 	ID        pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
-func (q *Queries) InsertSucceededOptimizationRun(ctx context.Context, arg InsertSucceededOptimizationRunParams) (InsertSucceededOptimizationRunRow, error) {
-	row := q.db.QueryRow(ctx, insertSucceededOptimizationRun,
-		arg.OwnerID,
-		arg.DesignID,
-		arg.InputHash,
-		arg.Result,
-		arg.TotalCostCents,
-	)
-	var i InsertSucceededOptimizationRunRow
+func (q *Queries) InsertPendingOptimizationRun(ctx context.Context, arg InsertPendingOptimizationRunParams) (InsertPendingOptimizationRunRow, error) {
+	row := q.db.QueryRow(ctx, insertPendingOptimizationRun, arg.OwnerID, arg.DesignID, arg.InputHash)
+	var i InsertPendingOptimizationRunRow
 	err := row.Scan(&i.ID, &i.CreatedAt)
 	return i, err
 }

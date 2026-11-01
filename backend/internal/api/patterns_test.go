@@ -201,6 +201,7 @@ func patternHandler(
 		UpdatePrice:        idleUpdatePrice,
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
+		GetOptimization:    idleGetOptimization(t),
 	})
 	if err != nil {
 		t.Fatal(err)

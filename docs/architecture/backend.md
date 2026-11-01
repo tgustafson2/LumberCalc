@@ -8,7 +8,7 @@ The packages in `AGENTS.md` are the backend layers. Put new code in one of those
 - `backend/cmd/migrate` applies the embedded SQL migrations.
 - `backend/internal/config` loads `.env` and the process environment. Process values win. A missing `.env` is not an error.
 - `backend/internal/server` is the process HTTP stack. `GET /healthz` and `GET /readyz` are public. The server mounts the `/v1` handler when that handler is set. CORS uses the same list as `CLERK_AUTHORIZED_PARTIES`. An exact match echoes the stored origin. Each response sets `Vary` to `Origin`. An allowed preflight ends before `/v1`. The response has no `Access-Control-Allow-Credentials` header.
-- `backend/internal/api` is `/v1`. Every path under `/v1` requires a Clerk session, including unknown paths. A handler parses the request, calls store or Clerk, and writes the response. Keep the handler thin.
+- `backend/internal/api` is `/v1`. Every path under `/v1` requires a Clerk session, including unknown paths. A handler parses the request, calls store or Clerk, and writes the response. Keep the handler thin. `POST /v1/designs/{id}/optimize` returns one finished run. An empty design is failed with `empty_design` and HTTP 400. `GET /v1/optimizations/{id}` returns that run to the owner.
 - `backend/internal/clerkauth` verifies Clerk session JWTs and loads display names. `azp` must equal a party passed to `New`. A blank `azp` is rejected.
 - `backend/internal/store` is the database boundary. `UserID` and `ClerkUserID` are constructed only there.
 - `backend/db/migrations` and `backend/db/queries` are the schema and the sqlc inputs.
@@ -41,11 +41,3 @@ Parse and validate at the HTTP boundary, the config boundary, and the Clerk boun
 Do not add a new package unless the responsibility cannot belong to an existing package.
 
 Do not add Docker, Compose, Redis, Terraform, or AWS unless the task asks for them. The current runtime is a local Postgres database and the Go process.
-
-## Optimize errors
-
-An empty design is a valid document. `POST /v1/designs` and `PUT /v1/designs/{id}` accept that document.
-
-`POST /v1/designs/{id}/optimize` resolves flags for an empty document. It does not return `empty_design` yet.
-
-When runs are persisted, that operation returns HTTP 400 when the design has no pieces. The optimization run status is `failed`. The `error_code` is `empty_design`. Move those two rules onto the operation and delete this section in that change.
