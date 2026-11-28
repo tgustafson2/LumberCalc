@@ -233,6 +233,7 @@ func materialHandler(
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,

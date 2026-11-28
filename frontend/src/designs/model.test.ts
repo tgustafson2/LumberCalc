@@ -23,6 +23,7 @@ import {
   type ListActivity,
   type ListEvent,
 } from "./model";
+import type { UserSettings } from "./optimize";
 
 const designId = "00000000-0000-4000-8000-000000000001" as DesignId;
 const otherId = "00000000-0000-4000-8000-000000000002" as DesignId;
@@ -125,14 +126,22 @@ describe("loadDesignList", () => {
 });
 
 describe("loadDesignDetail", () => {
-  it("returns absent for a blank param and does not call getDesign", async () => {
+  const settings: UserSettings = { useKerf: false, kerfInches: 0.0625, dimensionBasis: "actual" };
+  const okSettings = async () => ({ kind: "ok" as const, value: settings });
+  const okMaterials = async () => ({ kind: "ok" as const, value: [] });
+
+  it("returns absent for a blank param and does not call the API", async () => {
     const signal = new AbortController().signal;
     const getDesign = vi.fn();
+    const settingsCall = vi.fn();
+    const listMaterials = vi.fn();
 
-    await expect(loadDesignDetail(stubClient({ getDesign }), "   ", signal)).resolves.toEqual({
-      kind: "absent",
-    });
+    await expect(
+      loadDesignDetail(stubClient({ getDesign, settings: settingsCall, listMaterials }), "   ", signal),
+    ).resolves.toEqual({ kind: "absent" });
     expect(getDesign.mock.calls).toEqual([]);
+    expect(settingsCall.mock.calls).toEqual([]);
+    expect(listMaterials.mock.calls).toEqual([]);
   });
 
   it("returns absent when getDesign responds 404", async () => {
@@ -149,15 +158,35 @@ describe("loadDesignDetail", () => {
     expect(getDesign.mock.calls).toEqual([[designId, { signal }]]);
   });
 
-  it("returns the loaded design without its publication", async () => {
-    const signal = new AbortController().signal;
+  it.each([
+    ["settings", { settings: async () => ({ kind: "unreachable" as const }), listMaterials: okMaterials }],
+    ["materials", { settings: okSettings, listMaterials: async () => ({ kind: "unreachable" as const }) }],
+  ])("returns the %s failure", async (_name, methods) => {
     const getDesign = vi.fn(async () => ({ kind: "ok" as const, value: design }));
 
-    const model = await loadDesignDetail(stubClient({ getDesign }), ` ${designId} `, signal);
+    await expect(
+      loadDesignDetail(stubClient({ getDesign, ...methods }), designId, new AbortController().signal),
+    ).resolves.toEqual({ kind: "unreachable" });
+  });
+
+  it("returns the loaded design without its publication, with the settings and materials", async () => {
+    const signal = new AbortController().signal;
+    const getDesign = vi.fn(async () => ({ kind: "ok" as const, value: design }));
+    const settingsCall = vi.fn(okSettings);
+    const listMaterials = vi.fn(okMaterials);
+
+    const model = await loadDesignDetail(
+      stubClient({ getDesign, settings: settingsCall, listMaterials }),
+      ` ${designId} `,
+      signal,
+    );
 
     expect(model.kind === "ok" ? model.design : model).toStrictEqual(editable);
     expect(model.kind === "ok" && "publication" in model.design).toBe(false);
+    expect(model.kind === "ok" ? [model.settings, model.materials] : model).toEqual([settings, []]);
     expect(getDesign.mock.calls).toEqual([[designId, { signal }]]);
+    expect(settingsCall.mock.calls).toEqual([[{ signal }]]);
+    expect(listMaterials.mock.calls).toEqual([[{ signal }]]);
   });
 
   const publish = { command: "publish", label: "Publish" };
@@ -171,9 +200,20 @@ describe("loadDesignDetail", () => {
   ])("shows the controls and sentence for %j", async (publication, controls, text) => {
     const getDesign = vi.fn(async () => ({ kind: "ok" as const, value: { ...design, publication } }));
 
-    const model = await loadDesignDetail(stubClient({ getDesign }), designId, new AbortController().signal);
+    const model = await loadDesignDetail(
+      stubClient({ getDesign, settings: okSettings, listMaterials: okMaterials }),
+      designId,
+      new AbortController().signal,
+    );
 
-    expect(model).toEqual({ kind: "ok", design: editable, controls, publicationText: text });
+    expect(model).toEqual({
+      kind: "ok",
+      design: editable,
+      controls,
+      publicationText: text,
+      settings,
+      materials: [],
+    });
   });
 });
 

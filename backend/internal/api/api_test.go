@@ -238,6 +238,7 @@ func TestNewRejectsANilCopy(t *testing.T) {
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -282,6 +283,7 @@ func TestNewRejectsANilPublish(t *testing.T) {
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -326,6 +328,7 @@ func TestNewRejectsANilUnpublish(t *testing.T) {
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -373,6 +376,7 @@ func TestNewRejectsANilAddPattern(t *testing.T) {
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
@@ -404,7 +408,23 @@ func newHandlerWithLog(
 	if logBuf != nil {
 		w = logBuf
 	}
-	h, err := New(Deps{
+	h, err := New(handlerDeps(t, w, auth, ensure, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// handlerDeps fails the test on any store call except Settings, which returns fixedSettings.
+func handlerDeps(
+	t *testing.T,
+	w io.Writer,
+	auth func(*http.Request) (store.ClerkUserID, error),
+	ensure func(context.Context, store.ClerkUserID) (store.UserID, error),
+	name func(context.Context, store.ClerkUserID) (string, error),
+) Deps {
+	t.Helper()
+	return Deps{
 		Log:          slog.New(slog.NewTextHandler(w, nil)),
 		Authenticate: auth,
 		EnsureUser:   ensure,
@@ -447,15 +467,12 @@ func newHandlerWithLog(
 		DeletePrice:        idleDeletePrice,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,
 		AddPattern:         idleAddPattern,
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	return h
 }
 
 func okAuth(*http.Request) (store.ClerkUserID, error) {

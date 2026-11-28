@@ -53,6 +53,7 @@ type Deps struct {
 	DeletePrice        func(context.Context, store.UserID, store.PriceID) error
 	Optimize           func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error)
 	GetOptimization    func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error)
+	Settings           func(context.Context, store.UserID) (store.Settings, error)
 }
 
 // API registers authenticated /v1 routes. New returns it as an http.Handler.
@@ -144,8 +145,12 @@ func New(d Deps) (http.Handler, error) {
 	if d.GetOptimization == nil {
 		return nil, errors.New("get optimization is required")
 	}
+	if d.Settings == nil {
+		return nil, errors.New("settings is required")
+	}
 	a := &API{d: d, mux: http.NewServeMux()}
 	a.handle("GET /v1/me", a.me)
+	a.handle("GET /v1/settings", a.getSettings)
 	a.handle("POST /v1/designs", a.createDesign)
 	a.handle("GET /v1/designs", a.listDesigns)
 	a.handle("GET /v1/designs/{id}", a.getDesign)

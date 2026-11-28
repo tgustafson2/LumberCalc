@@ -12,11 +12,13 @@ import {
   type DetailActivity,
   type PublicationCommand,
 } from "./model";
+import { OptimizePanel } from "./optimize-panel";
 
 export function DesignDetailPage(props: {
   readonly model: DesignDetailModel;
   readonly rename: DesignActions["rename"];
   readonly setPublication: DesignActions["setPublication"];
+  readonly optimize: DesignActions["optimize"];
 }) {
   const router = useRouter();
   const gate = useRef<"open" | "busy" | "held">("open");
@@ -183,6 +185,16 @@ export function DesignDetailPage(props: {
           </button>
         ))}
       </section>
+      <OptimizePanel
+        settings={props.model.settings}
+        materials={props.model.materials}
+        pieces={design.document.pieces}
+        run={(request) => props.optimize(design.id, request)}
+        onSessionFailure={(sessionFailure) => {
+          setNotice(null);
+          setFailure(sessionFailure);
+        }}
+      />
       {notice !== null ? <p>{notice}</p> : null}
       <pre>{JSON.stringify(design.document, null, 2)}</pre>
       <Link to="/designs">All designs</Link>

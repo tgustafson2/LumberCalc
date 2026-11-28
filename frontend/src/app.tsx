@@ -182,8 +182,15 @@ function DesignsListRoute() {
 function DesignDetailRoute() {
   const model = designDetailRoute.useLoaderData();
   const { api } = designDetailRoute.useRouteContext();
-  const { rename, setPublication } = designActions(api);
-  return <DesignDetailPage model={model} rename={rename} setPublication={setPublication} />;
+  const { rename, setPublication, optimize } = designActions(api);
+  return (
+    <DesignDetailPage
+      model={model}
+      rename={rename}
+      setPublication={setPublication}
+      optimize={optimize}
+    />
+  );
 }
 
 function PatternGalleryRoute() {

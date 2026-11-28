@@ -93,6 +93,10 @@ func TestHealthAndReadyStayPublicWhileV1RequiresASession(t *testing.T) {
 			t.Fatal("get optimization was called")
 			return store.Run{}, nil
 		},
+		Settings: func(context.Context, store.UserID) (store.Settings, error) {
+			t.Fatal("settings was called")
+			return store.Settings{}, nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

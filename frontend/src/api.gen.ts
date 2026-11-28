@@ -52,6 +52,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns the optimize defaults of the caller. defaultKerfIn is the stored kerf width, even when defaultUseKerf is false. */
+        get: operations["getSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/designs": {
         parameters: {
             query?: never;
@@ -468,6 +485,11 @@ export interface components {
         Inches: number;
         /** @enum {string} */
         DimensionBasis: "nominal" | "actual";
+        UserSettings: {
+            defaultUseKerf: boolean;
+            defaultKerfIn: components["schemas"]["Inches"];
+            defaultDimensionBasis: components["schemas"]["DimensionBasis"];
+        };
         /** @description An omitted axis uses the caller settings. useKerf true requires kerfInches greater than zero. useKerf false requires kerfInches omitted or null. */
         OptimizeRequest: {
             useKerf?: boolean;
@@ -711,6 +733,45 @@ export interface operations {
                 };
             };
             /** @description The session check or the user row failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSettings"];
+                };
+            };
+            /** @description The request has no valid session. */
+            401: {
+                headers: {
+                    "WWW-Authenticate": "Bearer";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The settings row is missing or not valid. */
             500: {
                 headers: {
                     [name: string]: unknown;

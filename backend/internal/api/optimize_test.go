@@ -216,6 +216,7 @@ func optimizeHandler(
 		DeletePrice:        idleDeletePrice,
 		Optimize:           optimize,
 		GetOptimization:    getRun,
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,

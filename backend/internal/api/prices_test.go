@@ -237,6 +237,7 @@ func priceHandler(
 		DeletePrice:        del,
 		Optimize:           idleOptimize(t),
 		GetOptimization:    idleGetOptimization(t),
+		Settings:           fixedSettings,
 		PublicName:         idlePublicName,
 		ListPublicPatterns: idleListPublicPatterns,
 		GetPattern:         idleGetPattern,

@@ -395,6 +395,15 @@ type SucceededOptimizationRun struct {
 // SucceededOptimizationRunStatus defines model for SucceededOptimizationRun.Status.
 type SucceededOptimizationRunStatus string
 
+// UserSettings defines model for UserSettings.
+type UserSettings struct {
+	DefaultDimensionBasis DimensionBasis `json:"defaultDimensionBasis"`
+
+	// DefaultKerfIn Exact inches. The numeric value stays exact. An exponent form can come back as a plain decimal.
+	DefaultKerfIn  Inches `json:"defaultKerfIn"`
+	DefaultUseKerf bool   `json:"defaultUseKerf"`
+}
+
 // bearerContextKey is the context key for bearer security scheme
 type bearerContextKey string
 

@@ -56,6 +56,7 @@ type exchange struct {
 	deletePrice     func(context.Context, store.UserID, store.PriceID) error
 	optimize        func(context.Context, store.UserID, store.DesignID, store.FlagChoice) (store.Run, error)
 	getOptimization func(context.Context, store.UserID, store.OptimizationRunID) (store.Run, error)
+	settings        func(context.Context, store.UserID) (store.Settings, error)
 }
 
 var exchanges = map[string][]exchange{
@@ -98,6 +99,36 @@ var exchanges = map[string][]exchange{
 			name: "jwks down",
 			auth: func(*http.Request) (store.ClerkUserID, error) {
 				return store.ClerkUserID{}, errProbe
+			},
+		},
+	},
+	"getSettings": {
+		{
+			name:         "session",
+			path:         "/v1/settings",
+			validRequest: true,
+			status:       http.StatusOK,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			settings: func(context.Context, store.UserID) (store.Settings, error) {
+				return sampleSettings(), nil
+			},
+		},
+		{
+			name:         "store fails",
+			path:         "/v1/settings",
+			validRequest: true,
+			status:       http.StatusInternalServerError,
+			auth:         func(*http.Request) (store.ClerkUserID, error) { return sessionClerk, nil },
+			settings: func(context.Context, store.UserID) (store.Settings, error) {
+				return store.Settings{}, errProbe
+			},
+		},
+		{
+			name:   "no session",
+			path:   "/v1/settings",
+			status: http.StatusUnauthorized,
+			auth: func(*http.Request) (store.ClerkUserID, error) {
+				return store.ClerkUserID{}, clerkauth.ErrUnauthenticated
 			},
 		},
 	},
@@ -641,6 +672,18 @@ func mustLength(raw string) solver.Length {
 	return length
 }
 
+func sampleSettings() store.Settings {
+	kerf, err := store.ParseInches("0.0625")
+	if err != nil {
+		panic(err)
+	}
+	basis, err := store.ParseDimensionBasis("actual")
+	if err != nil {
+		panic(err)
+	}
+	return store.Settings{UseKerf: true, KerfIn: kerf, Basis: basis}
+}
+
 func sampleDesign(version int32) store.Design {
 	id, err := store.ParseDesignID("00000000-0000-4000-8000-000000000001")
 	if err != nil {
@@ -1055,6 +1098,13 @@ func newStack(t *testing.T, c exchange) http.Handler {
 			return store.Run{}, nil
 		}
 	}
+	settings := c.settings
+	if settings == nil {
+		settings = func(context.Context, store.UserID) (store.Settings, error) {
+			t.Fatal("settings was called")
+			return store.Settings{}, nil
+		}
+	}
 	checks := c.checks
 	if len(checks) == 0 {
 		checks = []server.Check{{Name: "postgres", Probe: func(context.Context) error { return nil }}}
@@ -1085,6 +1135,7 @@ func newStack(t *testing.T, c exchange) http.Handler {
 		DeletePrice:        deletePrice,
 		Optimize:           optimize,
 		GetOptimization:    getOptimization,
+		Settings:           settings,
 	})
 	if err != nil {
 		t.Fatal(err)

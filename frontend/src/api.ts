@@ -1,5 +1,17 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "./api.gen";
+import type {
+  Board,
+  BoardCut,
+  BoardGroup,
+  DimensionBasis,
+  OptimizeCall,
+  OptimizeRequest,
+  PriceGap,
+  PurchaseLine,
+  SucceededRun,
+  UserSettings,
+} from "./designs/optimize";
 
 declare const brand: unique symbol;
 export type Brand<T, B extends string> = T & { readonly [brand]: B };
@@ -112,6 +124,7 @@ type RequestOptions = { readonly signal?: AbortSignal };
 
 export type V1Client = {
   readonly me: (options?: RequestOptions) => Promise<MeResult>;
+  readonly settings: (options?: RequestOptions) => Promise<V1Result<UserSettings>>;
   readonly createDesign: (
     body: { name: string; description?: string; document?: DesignDocument },
     options?: RequestOptions,
@@ -127,6 +140,11 @@ export type V1Client = {
   readonly copyDesign: (id: DesignId, options?: RequestOptions) => Promise<V1Result<Design>>;
   readonly publishDesign: (id: DesignId, options?: RequestOptions) => Promise<V1Result<PatternId>>;
   readonly unpublishDesign: (id: DesignId, options?: RequestOptions) => Promise<V1Result<PatternId>>;
+  readonly optimizeDesign: (
+    id: DesignId,
+    request: OptimizeRequest,
+    options?: RequestOptions,
+  ) => Promise<OptimizeCall>;
   readonly listPatterns: (options?: RequestOptions) => Promise<V1Result<readonly PatternSummary[]>>;
   readonly getPattern: (id: PatternId, options?: RequestOptions) => Promise<V1Result<Pattern>>;
   readonly addPattern: (id: PatternId, options?: RequestOptions) => Promise<V1Result<Design>>;
@@ -154,11 +172,13 @@ type Wire = components["schemas"];
 
 type Parsed<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "invalid" };
 
-type ClientResult<W> = {
+type ClientResult<W, E = Wire["Error"]> = {
   readonly data?: W;
-  readonly error?: Wire["Error"];
+  readonly error?: E;
   readonly response: Response;
 };
+
+type Exchange<W, E> = { readonly kind: "response"; readonly result: ClientResult<W, E> } | V1Failure;
 
 export function createV1Client(options: {
   readonly getToken: TokenSource;
@@ -168,6 +188,8 @@ export function createV1Client(options: {
   return {
     me: ({ signal } = {}) =>
       send(options.getToken, (headers) => http.GET("/v1/me", { signal, headers }), toMe),
+    settings: ({ signal } = {}) =>
+      send(options.getToken, (headers) => http.GET("/v1/settings", { signal, headers }), toSettings),
     createDesign: (body, { signal } = {}) =>
       send(
         options.getToken,
@@ -220,6 +242,20 @@ export function createV1Client(options: {
           http.POST("/v1/designs/{id}/unpublish", { params: { path: { id } }, signal, headers }),
         toPublishedPattern,
       ),
+    optimizeDesign: async (id, request, { signal } = {}) => {
+      const sent = await exchange<Wire["SucceededOptimizationRun"], unknown>(options.getToken, (headers) =>
+        http.POST("/v1/designs/{id}/optimize", {
+          params: { path: { id } },
+          body: optimizeBody(request),
+          signal,
+          headers,
+        }),
+      );
+      if (sent.kind !== "response") {
+        return sent;
+      }
+      return toOptimizeCall(sent.result);
+    },
     listPatterns: ({ signal } = {}) =>
       send(
         options.getToken,
@@ -297,12 +333,35 @@ async function send<W, T>(
   request: (headers: { Authorization: string }) => Promise<ClientResult<W>>,
   toValue: (wire: W) => Parsed<T>,
 ): Promise<V1Result<T>> {
+  const sent = await exchange(getToken, request);
+  if (sent.kind !== "response") {
+    return sent;
+  }
+  const result = sent.result;
+  if (result.response.status === 204) {
+    return { kind: "ok", value: null as T };
+  }
+  if (result.data !== undefined) {
+    return toValue(result.data);
+  }
+  return {
+    kind: "failed",
+    status: result.response.status,
+    message: errorMessage(result.error),
+  };
+}
+
+/** Adds the session token and maps a missing token, a thrown fetch, and a 401 to a failure. */
+async function exchange<W, E>(
+  getToken: TokenSource,
+  request: (headers: { Authorization: string }) => Promise<ClientResult<W, E>>,
+): Promise<Exchange<W, E>> {
   const token = await getToken();
   if (token === null) {
     return { kind: "no-token" };
   }
 
-  let result: ClientResult<W>;
+  let result: ClientResult<W, E>;
   try {
     result = await request({ Authorization: `Bearer ${token}` });
   } catch (error: unknown) {
@@ -318,17 +377,7 @@ async function send<W, T>(
   if (result.response.status === 401) {
     return { kind: "unauthorized" };
   }
-  if (result.response.status === 204) {
-    return { kind: "ok", value: null as T };
-  }
-  if (result.data !== undefined) {
-    return toValue(result.data);
-  }
-  return {
-    kind: "failed",
-    status: result.response.status,
-    message: errorMessage(result.error),
-  };
+  return { kind: "response", result };
 }
 
 export function isNotFound(result: V1Failure): boolean {
@@ -578,6 +627,211 @@ function toMe(wire: Wire["Me"]): Parsed<Me> {
       displayName,
     },
   };
+}
+
+function toSettings(wire: Wire["UserSettings"]): Parsed<UserSettings> {
+  const dimensionBasis = toDimensionBasis(wire.defaultDimensionBasis);
+  if (
+    typeof wire.defaultUseKerf !== "boolean" ||
+    !positiveNumber(wire.defaultKerfIn) ||
+    dimensionBasis === null
+  ) {
+    return { kind: "invalid" };
+  }
+  return {
+    kind: "ok",
+    value: { useKerf: wire.defaultUseKerf, kerfInches: wire.defaultKerfIn, dimensionBasis },
+  };
+}
+
+function toDimensionBasis(value: unknown): DimensionBasis | null {
+  return value === "nominal" || value === "actual" ? value : null;
+}
+
+function optimizeBody(request: OptimizeRequest): Wire["OptimizeRequest"] {
+  if (!request.useKerf) {
+    return { useKerf: false, dimensionBasis: request.dimensionBasis };
+  }
+  return { useKerf: true, kerfInches: request.kerfInches, dimensionBasis: request.dimensionBasis };
+}
+
+/**
+ * openapi-fetch puts a non-2xx body on error. A stored failed run comes back as 400 empty_design
+ * or 422 missing_prices and infeasible. A 400 Error document is a bad overlay.
+ */
+function toOptimizeCall(result: ClientResult<Wire["SucceededOptimizationRun"], unknown>): OptimizeCall {
+  const status = result.response.status;
+  const body = result.error;
+  if (status === 200) {
+    const run = toSucceededRun(result.data);
+    return run === null ? { kind: "invalid" } : { kind: "ok", run };
+  }
+  if (status === 400) {
+    if (failedRun(body)?.code === "empty_design") {
+      return { kind: "empty-design" };
+    }
+    if (isErrorDocument(body)) {
+      return { kind: "failed", status, message: body.error };
+    }
+    return { kind: "invalid" };
+  }
+  if (status === 422) {
+    const run = failedRun(body);
+    if (run?.code === "missing_prices") {
+      const gaps = parseEach(run.detail, toPriceGap);
+      return gaps === null || gaps.length === 0 ? { kind: "invalid" } : { kind: "missing-prices", gaps };
+    }
+    if (run?.code === "infeasible" && run.detail === null) {
+      return { kind: "infeasible" };
+    }
+    return { kind: "invalid" };
+  }
+  return { kind: "failed", status, message: errorMessage(isErrorDocument(body) ? body : undefined) };
+}
+
+function failedRun(body: unknown): { readonly code: unknown; readonly detail: unknown } | null {
+  if (!isRecord(body) || body.status !== "failed") {
+    return null;
+  }
+  return { code: body.errorCode, detail: body.errorDetail };
+}
+
+function isErrorDocument(body: unknown): body is Wire["Error"] {
+  return isRecord(body) && text(body.error) !== null;
+}
+
+function toSucceededRun(wire: unknown): SucceededRun | null {
+  if (
+    !isRecord(wire) ||
+    wire.status !== "succeeded" ||
+    !nonNegativeInteger(wire.totalCostCents) ||
+    !isRecord(wire.result)
+  ) {
+    return null;
+  }
+  const purchases = parseEach(wire.result.purchases, toPurchaseLine);
+  const groups = parseEach(wire.result.groups, toBoardGroup);
+  if (purchases === null || groups === null) {
+    return null;
+  }
+  return { totalCostCents: wire.totalCostCents, purchases, groups };
+}
+
+function toPurchaseLine(wire: unknown): PurchaseLine | null {
+  if (!isRecord(wire)) {
+    return null;
+  }
+  const materialId = text(wire.materialId);
+  if (
+    materialId === null ||
+    !nonNegativeNumber(wire.lengthIn) ||
+    !positiveInteger(wire.count) ||
+    !nonNegativeInteger(wire.unitCents) ||
+    !nonNegativeInteger(wire.lineCents)
+  ) {
+    return null;
+  }
+  return {
+    materialId: materialId as MaterialId,
+    lengthIn: wire.lengthIn,
+    count: wire.count,
+    unitCents: wire.unitCents,
+    lineCents: wire.lineCents,
+  };
+}
+
+function toBoardGroup(wire: unknown): BoardGroup | null {
+  if (!isRecord(wire)) {
+    return null;
+  }
+  const section = text(wire.section);
+  const boards = parseEach(wire.boards, toBoard);
+  if (section === null || !nonNegativeNumber(wire.wasteIn) || boards === null) {
+    return null;
+  }
+  return { section, wasteIn: wire.wasteIn, boards };
+}
+
+function toBoard(wire: unknown): Board | null {
+  if (!isRecord(wire)) {
+    return null;
+  }
+  const materialId = text(wire.materialId);
+  const cuts = parseEach(wire.cuts, toBoardCut);
+  if (
+    materialId === null ||
+    !nonNegativeNumber(wire.lengthIn) ||
+    !positiveInteger(wire.count) ||
+    !nonNegativeNumber(wire.leftoverIn) ||
+    typeof wire.kept !== "boolean" ||
+    cuts === null
+  ) {
+    return null;
+  }
+  return {
+    materialId: materialId as MaterialId,
+    lengthIn: wire.lengthIn,
+    count: wire.count,
+    leftoverIn: wire.leftoverIn,
+    kept: wire.kept,
+    cuts,
+  };
+}
+
+function toBoardCut(wire: unknown): BoardCut | null {
+  if (!isRecord(wire)) {
+    return null;
+  }
+  const pieceId = text(wire.pieceId);
+  if (
+    pieceId === null ||
+    !nonNegativeInteger(wire.index) ||
+    !positiveInteger(wire.of) ||
+    wire.index >= wire.of ||
+    !nonNegativeNumber(wire.spanIn)
+  ) {
+    return null;
+  }
+  return { pieceId, index: wire.index, of: wire.of, spanIn: wire.spanIn };
+}
+
+function toPriceGap(wire: unknown): PriceGap | null {
+  if (!isRecord(wire)) {
+    return null;
+  }
+  const materialId = text(wire.materialId);
+  if (materialId === null || !nonNegativeNumber(wire.lengthIn)) {
+    return null;
+  }
+  return { materialId: materialId as MaterialId, lengthIn: wire.lengthIn };
+}
+
+/** Returns null when the value is not an array or any item fails to parse. */
+function parseEach<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const values: T[] = [];
+  for (const item of value) {
+    const parsed = parse(item);
+    if (parsed === null) {
+      return null;
+    }
+    values.push(parsed);
+  }
+  return values;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function positiveInteger(value: unknown): value is number {
+  return nonNegativeInteger(value) && value > 0;
+}
+
+function nonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function text(value: unknown): string | null {

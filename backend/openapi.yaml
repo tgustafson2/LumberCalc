@@ -87,6 +87,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /v1/settings:
+    get:
+      operationId: getSettings
+      tags: [v1]
+      description: >
+        Returns the optimize defaults of the caller.
+        defaultKerfIn is the stored kerf width, even when defaultUseKerf is false.
+      responses:
+        "200":
+          description: The caller settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSettings"
+        "401":
+          description: The request has no valid session.
+          headers:
+            WWW-Authenticate:
+              required: true
+              schema:
+                type: string
+                enum: [Bearer]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The settings row is missing or not valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /v1/designs:
     post:
       operationId: createDesign
@@ -1425,6 +1457,17 @@ components:
     DimensionBasis:
       type: string
       enum: [nominal, actual]
+    UserSettings:
+      type: object
+      additionalProperties: false
+      required: [defaultUseKerf, defaultKerfIn, defaultDimensionBasis]
+      properties:
+        defaultUseKerf:
+          type: boolean
+        defaultKerfIn:
+          $ref: "#/components/schemas/Inches"
+        defaultDimensionBasis:
+          $ref: "#/components/schemas/DimensionBasis"
     OptimizeRequest:
       type: object
       additionalProperties: false

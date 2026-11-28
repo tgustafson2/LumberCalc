@@ -368,11 +368,11 @@ func (s *Store) getOptimizeInput(ctx context.Context, owner UserID, id DesignID,
 	if err != nil {
 		return OptimizeInput{}, err
 	}
-	settings, err := s.q.GetUserSettings(ctx, uuidPG(owner.v))
+	settings, err := s.Settings(ctx, owner)
 	if err != nil {
-		return OptimizeInput{}, fmt.Errorf("user_settings: %w", err)
+		return OptimizeInput{}, err
 	}
-	defaults, err := settingsFlags(settings)
+	defaults, err := settings.flags()
 	if err != nil {
 		return OptimizeInput{}, err
 	}
@@ -426,26 +426,6 @@ type BoardCut struct {
 	// Cuts lists the parts in saw order.
 	Cuts     []Cut
 	Leftover solver.Leftover
-}
-
-func settingsFlags(row q.GetUserSettingsRow) (OptimizeFlags, error) {
-	var kerf solver.Length
-	if row.DefaultUseKerf {
-		inches, err := inchesFromNumeric(row.DefaultKerfIn)
-		if err != nil {
-			return OptimizeFlags{}, fmt.Errorf("user_settings: %w", err)
-		}
-		kerf, err = ParseKerf(inches.String())
-		if err != nil {
-			// %v stops ErrBadKerf from matching a request error. The row is not a request.
-			return OptimizeFlags{}, fmt.Errorf("user_settings: %v", err)
-		}
-	}
-	basis, err := ParseDimensionBasis(row.DefaultDimensionBasis)
-	if err != nil {
-		return OptimizeFlags{}, fmt.Errorf("user_settings: %v", err)
-	}
-	return OptimizeFlags{kerf: kerf, basis: basis}, nil
 }
 
 func (c FlagChoice) over(defaults OptimizeFlags) OptimizeFlags {

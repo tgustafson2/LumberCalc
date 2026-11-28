@@ -3,10 +3,12 @@ import {
   type Design,
   type DesignId,
   type DesignSummary,
+  type Material,
   type Publication,
   type V1Client,
   type V1Failure,
 } from "../api";
+import type { OptimizeCall, OptimizeRequest, UserSettings } from "./optimize";
 
 export type DesignsListModel =
   | {
@@ -31,6 +33,8 @@ export type DesignDetailModel =
       readonly design: EditableDesign;
       readonly controls: readonly PublicationControl[];
       readonly publicationText: string;
+      readonly settings: UserSettings;
+      readonly materials: readonly Material[];
     }
   | { readonly kind: "absent" }
   | V1Failure;
@@ -72,6 +76,7 @@ export type DesignActions = {
     command: PublicationCommand,
     signal?: AbortSignal,
   ) => Promise<SetPublicationResult>;
+  readonly optimize: (id: DesignId, request: OptimizeRequest, signal?: AbortSignal) => Promise<OptimizeCall>;
 };
 
 export type ListActivity =
@@ -140,20 +145,29 @@ export async function loadDesignDetail(
   if (id === null) {
     return { kind: "absent" };
   }
-  const result = await api.getDesign(id, { signal });
-  if (result.kind === "ok") {
-    const { publication, ...design } = result.value;
-    return {
-      kind: "ok",
-      design,
-      controls: publicationControls[publication.kind],
-      publicationText: publicationText[publication.kind],
-    };
+  const [result, settings, materials] = await Promise.all([
+    api.getDesign(id, { signal }),
+    api.settings({ signal }),
+    api.listMaterials({ signal }),
+  ]);
+  if (result.kind !== "ok") {
+    return isNotFound(result) ? { kind: "absent" } : result;
   }
-  if (isNotFound(result)) {
-    return { kind: "absent" };
+  if (settings.kind !== "ok") {
+    return settings;
   }
-  return result;
+  if (materials.kind !== "ok") {
+    return materials;
+  }
+  const { publication, ...design } = result.value;
+  return {
+    kind: "ok",
+    design,
+    controls: publicationControls[publication.kind],
+    publicationText: publicationText[publication.kind],
+    settings: settings.value,
+    materials: materials.value,
+  };
 }
 
 export function designActions(api: V1Client): DesignActions {
@@ -228,6 +242,7 @@ export function designActions(api: V1Client): DesignActions {
       }
       return result;
     },
+    optimize: (id, request, signal) => api.optimizeDesign(id, request, { signal }),
   };
 }
 

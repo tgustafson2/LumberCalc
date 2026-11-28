@@ -88,7 +88,7 @@ export type PriceCell =
   | { readonly kind: "blank" };
 
 const systemMaterialNotice = "System materials cannot be changed.";
-const unavailableMaterialLabel = "Unavailable material";
+export const unavailableMaterialLabel = "Unavailable material";
 
 const fieldOrder = [
   "name",
