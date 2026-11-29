@@ -4,6 +4,7 @@ import type { Design, Material, V1Failure } from "../api";
 import { FailedResult } from "../failed-result";
 import { SignedInHeader } from "../signed-in-header";
 import { EditorCanvas } from "./canvas";
+import { scenePieces } from "./scene";
 import {
   applyDocumentEdit,
   defaultSnapStepIn,
@@ -49,6 +50,7 @@ function DesignEditor(props: {
   const [snapStepIn, setSnapStepIn] = useState(defaultSnapStepIn);
   const [snapDraft, setSnapDraft] = useState(String(defaultSnapStepIn));
   const [chosenMaterialId, setChosenMaterialId] = useState("");
+  const [showNominal, setShowNominal] = useState(false);
   if (loaded.id !== design.id || loaded.version !== design.version) {
     setLoaded({ id: design.id, version: design.version });
     setDocument(design.document);
@@ -56,6 +58,12 @@ function DesignEditor(props: {
   }
   const material = materials.find((item) => item.id === chosenMaterialId) ?? materials[0];
   const canAdd = materialsFailure === null && material !== undefined;
+  const pieces = scenePieces(document, materials);
+  // A failed materials request makes every piece a placeholder. The page states that failure once.
+  const selectedMaterialMissing =
+    materialsFailure === null &&
+    pieces.some((piece) => piece.id === selectedId && piece.box.kind === "missing-material");
+  const selectedPiece = document.pieces.find((piece) => piece.id === selectedId);
 
   function edit(change: DocumentEdit) {
     setDocument((current) => applyDocumentEdit(current, change));
@@ -118,7 +126,9 @@ function DesignEditor(props: {
       <Link to="/designs/$designId" params={{ designId: design.id }}>
         Design
       </Link>
-      {materialsFailure !== null && <p>Materials did not load. Existing pieces can still move.</p>}
+      {materialsFailure !== null && (
+        <p>Materials did not load. Existing pieces can still move. Each box is a placeholder.</p>
+      )}
       <div className="editor-tools">
         <label>
           Material{" "}
@@ -162,14 +172,36 @@ function DesignEditor(props: {
             }}
           />
         </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={showNominal}
+            disabled={materialsFailure !== null}
+            onChange={(event) => setShowNominal(event.target.checked)}
+          />{" "}
+          Show nominal size
+        </label>
       </div>
-      <EditorCanvas
-        document={document}
-        selectedId={selectedId}
-        snapStepIn={snapStepIn}
-        onSelect={setSelectedId}
-        onMove={onMove}
-      />
+      <div className="editor-stage">
+        <EditorCanvas
+          pieces={pieces}
+          selectedId={selectedId}
+          snapStepIn={snapStepIn}
+          showNominal={showNominal}
+          onSelect={setSelectedId}
+          onMove={onMove}
+        />
+        {selectedMaterialMissing && (
+          <p className="editor-notice" role="alert">
+            {missingMaterialNotice(selectedPiece?.name)}
+          </p>
+        )}
+      </div>
     </main>
   );
+}
+
+function missingMaterialNotice(name: string | undefined): string {
+  const label = name === undefined || name.trim() === "" ? "This piece" : name;
+  return `The material for ${label} is not in the materials list. The box is a placeholder.`;
 }

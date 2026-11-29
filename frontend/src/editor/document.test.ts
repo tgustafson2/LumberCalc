@@ -81,7 +81,7 @@ describe("applyDocumentEdit", () => {
 
     expect(pieceIds(next)).toEqual([rail.id, stile.id]);
     expect(next.pieces[1]!.transform).toEqual({ positionIn: [10, 20, 30], rotationDeg: [0, 90, 0] });
-    expect(scenePieces(next).map((piece) => piece.positionIn)).toEqual([
+    expect(scenePieces(next, []).map((piece) => piece.positionIn)).toEqual([
       [0, 0, 0],
       [10, 20, 30],
     ]);

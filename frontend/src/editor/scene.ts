@@ -1,24 +1,67 @@
 import { Euler, MathUtils, Quaternion } from "three";
-import type { DesignDocument } from "../api";
-import { vec3 } from "./document";
+import type { DesignDocument, Material } from "../api";
+import { crossSection, type CrossSection } from "../cross-section";
+import { vec3, type DesignPiece } from "./document";
+
+/**
+ * Box size in inches on the local axes of a piece mesh.
+ * Local X is length. Local Y is thickness. Local Z is width.
+ * The center of the box is the position of the piece.
+ */
+export type BoxIn = readonly [lengthIn: number, thicknessIn: number, widthIn: number];
+
+/**
+ * solid is the mesh the canvas fills.
+ * A sized piece stores the physical cross-section in solid and the nominal cross-section in nominal.
+ * A piece whose material is not in the list stores the placeholder cross-section in solid and has no nominal box.
+ */
+export type PieceBox =
+  | { readonly kind: "sized"; readonly solid: BoxIn; readonly nominal: BoxIn }
+  | { readonly kind: "missing-material"; readonly solid: BoxIn; readonly materialId: string };
 
 export type ScenePiece = {
   readonly id: string;
-  readonly lengthIn: number;
   readonly positionIn: readonly [number, number, number];
   readonly quaternion: readonly [number, number, number, number]; // x, y, z, w
+  readonly box: PieceBox;
 };
 
-export function scenePieces(document: DesignDocument): readonly ScenePiece[] {
+const placeholderSection: CrossSection = { thicknessIn: 1, widthIn: 1 };
+
+/**
+ * Does not change the document. Each box keeps the exact lengthIn of its piece.
+ * The solid size comes from the material and roughCut only. dimensionBasis is not an input.
+ */
+export function scenePieces(document: DesignDocument, materials: readonly Material[]): readonly ScenePiece[] {
+  const materialsById = new Map<string, Material>(materials.map((material) => [material.id, material]));
   return document.pieces.map((piece) => {
     const [x, y, z] = vec3(piece.transform.rotationDeg);
     const euler = new Euler(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z), "XYZ");
     const q = new Quaternion().setFromEuler(euler);
     return {
       id: piece.id,
-      lengthIn: piece.lengthIn,
       positionIn: vec3(piece.transform.positionIn),
       quaternion: [q.x, q.y, q.z, q.w],
+      box: pieceBox(piece, materialsById.get(piece.materialId)),
     };
   });
+}
+
+function pieceBox(piece: DesignPiece, material: Material | undefined): PieceBox {
+  if (material === undefined) {
+    return {
+      kind: "missing-material",
+      solid: box(piece.lengthIn, placeholderSection),
+      materialId: piece.materialId,
+    };
+  }
+  return {
+    kind: "sized",
+    solid: box(piece.lengthIn, crossSection(material, piece.roughCut)),
+    nominal: box(piece.lengthIn, { thicknessIn: material.nominalThicknessIn, widthIn: material.nominalWidthIn }),
+  };
+}
+
+function box(lengthIn: number, section: CrossSection): BoxIn {
+  return [lengthIn, section.thicknessIn, section.widthIn];
 }

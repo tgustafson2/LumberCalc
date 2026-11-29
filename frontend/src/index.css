@@ -53,11 +53,30 @@ form label {
   align-items: baseline;
 }
 
+.editor-stage {
+  position: relative;
+  margin-block-start: 1rem;
+}
+
 .editor-canvas {
   height: 70vh;
-  margin-block-start: 1rem;
   border: 1px solid #cccccc;
   background: #1e1e1e;
+}
+
+/* The notice lies on the canvas, so the canvas does not move when the selection changes. */
+.editor-notice {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  max-inline-size: calc(100% - 1.5rem);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #b3261e;
+  background: #fff4f2;
+  color: #7a1510;
+  pointer-events: none;
 }
 
 pre {

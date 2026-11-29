@@ -1,15 +1,31 @@
 import { useRef } from "react";
 import { Canvas } from "@react-three/fiber";
 import { Grid, OrbitControls, TransformControls } from "@react-three/drei";
-import { DoubleSide, type Mesh } from "three";
-import type { DesignDocument } from "../api";
+import { BoxGeometry, DoubleSide, EdgesGeometry, type Mesh } from "three";
 import type { PositionIn } from "./document";
-import { scenePieces } from "./scene";
+import type { PieceBox, ScenePiece } from "./scene";
+
+// The 12 edges of a 1 in cube. Each nominal overlay scales this one geometry.
+const unitBoxEdges = createUnitBoxEdges();
+
+function createUnitBoxEdges(): EdgesGeometry {
+  const unitBox = new BoxGeometry(1, 1, 1);
+  const edges = new EdgesGeometry(unitBox);
+  unitBox.dispose();
+  return edges;
+}
+
+// A placeholder has a different color, so the user does not read its size as the physical size.
+const solidColors = {
+  sized: { idle: "#d8b07a", selected: "#f0d4a8" },
+  "missing-material": { idle: "#b5565f", selected: "#e58f97" },
+} as const satisfies Record<PieceBox["kind"], { readonly idle: string; readonly selected: string }>;
 
 export function EditorCanvas(props: {
-  readonly document: DesignDocument;
+  readonly pieces: readonly ScenePiece[];
   readonly selectedId: string | null;
   readonly snapStepIn: number;
+  readonly showNominal: boolean;
   readonly onSelect: (id: string | null) => void;
   readonly onMove: (id: string, positionIn: PositionIn) => void;
 }) {
@@ -43,7 +59,7 @@ export function EditorCanvas(props: {
           fadeDistance={200}
           side={DoubleSide}
         />
-        {scenePieces(props.document).map((piece) => (
+        {props.pieces.map((piece) => (
           <mesh
             key={piece.id}
             ref={piece.id === selectedId ? selectedRef : undefined}
@@ -54,9 +70,19 @@ export function EditorCanvas(props: {
               props.onSelect(piece.id);
             }}
           >
-            {/* The 1 in by 1 in cross-section is a placeholder until the material size is read. */}
-            <boxGeometry args={[piece.lengthIn, 1, 1]} />
-            <meshStandardMaterial color={piece.id === selectedId ? "#f0d4a8" : "#d8b07a"} />
+            <boxGeometry args={piece.box.solid} />
+            <meshStandardMaterial
+              color={solidColors[piece.box.kind][piece.id === selectedId ? "selected" : "idle"]}
+              polygonOffset={props.showNominal}
+              polygonOffsetFactor={1}
+              polygonOffsetUnits={1}
+            />
+            {props.showNominal && piece.box.kind === "sized" && (
+              // A child follows the solid during a gizmo drag. The overlay takes no pointer hit.
+              <lineSegments geometry={unitBoxEdges} scale={piece.box.nominal} raycast={ignorePointer}>
+                <lineBasicMaterial color="#8ab4f8" />
+              </lineSegments>
+            )}
           </mesh>
         ))}
         {selectedId !== null && (
@@ -90,6 +116,8 @@ export function EditorCanvas(props: {
     </div>
   );
 }
+
+function ignorePointer() {}
 
 function positionMoved(position: { readonly x: number; readonly y: number; readonly z: number }, start: PositionIn): boolean {
   return position.x !== start[0] || position.y !== start[1] || position.z !== start[2];
