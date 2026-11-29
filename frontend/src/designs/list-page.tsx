@@ -80,7 +80,7 @@ export function DesignsListPage(props: {
         setNotice(null);
         await router.invalidate();
         await router.navigate({
-          to: "/designs/$designId",
+          to: "/designs/$designId/edit",
           params: { designId: settled.design.id },
         });
         return;
@@ -138,6 +138,9 @@ export function DesignsListPage(props: {
           <li key={design.id}>
             <Link to="/designs/$designId" params={{ designId: design.id }}>
               {design.name}
+            </Link>{" "}
+            <Link to="/designs/$designId/edit" params={{ designId: design.id }}>
+              Open editor
             </Link>
             <p>{formatUpdatedAt(design.updatedAt)}</p>
             {activity.kind === "confirm-delete" && activity.id === design.id ? (

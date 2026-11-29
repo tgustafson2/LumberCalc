@@ -146,6 +146,9 @@ export function DesignDetailPage(props: {
   return (
     <main>
       <SignedInHeader title={design.name} />
+      <Link to="/designs/$designId/edit" params={{ designId: design.id }}>
+        Open editor
+      </Link>
       <p>{designSummaryText(design)}</p>
       {design.description.length > 0 ? <p>{design.description}</p> : null}
       <form onSubmit={onSave}>

@@ -46,6 +46,13 @@ form label {
   margin-block: 0.25rem;
 }
 
+.editor-canvas {
+  height: 70vh;
+  margin-block-start: 1rem;
+  border: 1px solid #cccccc;
+  background: #1e1e1e;
+}
+
 pre {
   overflow: auto;
   padding: 1rem;

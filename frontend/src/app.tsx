@@ -16,6 +16,8 @@ import { loadCatalog, runCatalogCommand } from "./catalog/model";
 import { MaterialsPage } from "./catalog/materials-page";
 import { PricesPage } from "./catalog/prices-page";
 import { designActions, loadDesignDetail, loadDesignList } from "./designs/model";
+import { loadEditor } from "./editor/model";
+import { EditorPage } from "./editor/page";
 import { PatternDetailPage } from "./patterns/detail-page";
 import { PatternGalleryPage } from "./patterns/gallery-page";
 import { addPattern, loadPatternDetail, loadPatternGallery } from "./patterns/model";
@@ -97,6 +99,14 @@ const designDetailRoute = createRoute({
   component: DesignDetailRoute,
 });
 
+const editorRoute = createRoute({
+  getParentRoute: () => signedInBranch,
+  path: "/designs/$designId/edit",
+  loader: ({ context, params, abortController }) =>
+    loadEditor(context.api, params.designId, abortController.signal),
+  component: EditorRoute,
+});
+
 const patternsRoute = createRoute({
   getParentRoute: () => signedInBranch,
   path: "/patterns",
@@ -131,6 +141,7 @@ const routeTree = rootRoute.addChildren([
   signedInBranch.addChildren([
     designsRoute,
     designDetailRoute,
+    editorRoute,
     patternsRoute,
     patternDetailRoute,
     materialsRoute,
@@ -191,6 +202,10 @@ function DesignDetailRoute() {
       optimize={optimize}
     />
   );
+}
+
+function EditorRoute() {
+  return <EditorPage model={editorRoute.useLoaderData()} />;
 }
 
 function PatternGalleryRoute() {
