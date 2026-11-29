@@ -46,6 +46,13 @@ form label {
   margin-block: 0.25rem;
 }
 
+.editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: baseline;
+}
+
 .editor-canvas {
   height: 70vh;
   margin-block-start: 1rem;
