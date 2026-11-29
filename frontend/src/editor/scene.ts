@@ -1,7 +1,7 @@
 import { Euler, MathUtils, Quaternion } from "three";
 import type { DesignDocument, Material } from "../api";
 import { crossSection, type CrossSection } from "../cross-section";
-import { vec3, type DesignPiece } from "./document";
+import { vec3, type DesignPiece, type PositionIn } from "./document";
 
 /**
  * Box size in inches on the local axes of a piece mesh.
@@ -64,4 +64,16 @@ function pieceBox(piece: DesignPiece, material: Material | undefined): PieceBox 
 
 function box(lengthIn: number, section: CrossSection): BoxIn {
   return [lengthIn, section.thicknessIn, section.widthIn];
+}
+
+/** XYZ degrees from a quaternion. Hundredths of a degree, so a 90 degree turn stays 90. */
+export function rotationDegFromQuaternion(quaternion: readonly [number, number, number, number]): PositionIn {
+  const [x, y, z, w] = quaternion;
+  const euler = new Euler().setFromQuaternion(new Quaternion(x, y, z, w), "XYZ");
+  return [cleanDegree(euler.x), cleanDegree(euler.y), cleanDegree(euler.z)];
+}
+
+function cleanDegree(radians: number): number {
+  const degrees = Math.round(MathUtils.radToDeg(radians) * 100) / 100;
+  return degrees === 0 ? 0 : degrees;
 }

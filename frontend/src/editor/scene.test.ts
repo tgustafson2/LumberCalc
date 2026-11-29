@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DesignDocument, Material, MaterialId } from "../api";
-import { scenePieces } from "./scene";
+import { rotationDegFromQuaternion, scenePieces } from "./scene";
 
 const half = Math.SQRT1_2;
 
@@ -86,5 +86,15 @@ describe("scenePieces", () => {
 
     expect(sized!.box.kind).toBe("sized");
     expect(placeholder!.box).toEqual({ kind: "missing-material", solid: [48.125, 1, 1], materialId: orphanId });
+  });
+});
+
+describe("rotationDegFromQuaternion", () => {
+  it("reads an identity quaternion as zero degrees", () => {
+    expect(rotationDegFromQuaternion([0, 0, 0, 1])).toEqual([0, 0, 0]);
+  });
+
+  it("reads a quarter turn about Y as 90 degrees", () => {
+    expect(rotationDegFromQuaternion([0, half, 0, half])).toEqual([0, 90, 0]);
   });
 });

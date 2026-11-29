@@ -53,6 +53,44 @@ form label {
   align-items: baseline;
 }
 
+.editor-tools button[aria-pressed="true"] {
+  background: #1e1e1e;
+  color: #ffffff;
+}
+
+.editor-length {
+  background: #ffffff;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid #cccccc;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.editor-length input {
+  width: 5rem;
+  margin-inline-start: 0.35rem;
+}
+
+.editor-grid-note {
+  color: #d0d0d0;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.editor-menu {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 12rem;
+  padding: 0.5rem;
+  border: 1px solid #cccccc;
+  background: #ffffff;
+}
+
 .editor-stage {
   position: relative;
   margin-block-start: 1rem;

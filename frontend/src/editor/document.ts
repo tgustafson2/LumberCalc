@@ -8,14 +8,19 @@ export type PositionIn = readonly [number, number, number];
 
 /**
  * move-piece stores the position it is given. The pointer snaps before it sends the edit.
+ * set-length stores lengthIn as given. Snap does not apply to length.
+ * set-rotation stores rotationDeg as given. The axes are X, Y, Z in degrees.
+ * set-material stores the material id. The mesh size is read from that material.
  * delete-piece also removes every connection whose pieceAId or pieceBId is that id.
  * duplicate-piece copies schema fields only, assigns newId, and sets the position to
  * snap(source position + [duplicateShiftIn(stepIn), 0, 0], stepIn). It does not copy connections.
- * No edit changes lengthIn.
  */
 export type DocumentEdit =
   | { readonly type: "add-piece"; readonly piece: DesignPiece }
   | { readonly type: "move-piece"; readonly id: string; readonly positionIn: PositionIn }
+  | { readonly type: "set-length"; readonly id: string; readonly lengthIn: number }
+  | { readonly type: "set-rotation"; readonly id: string; readonly rotationDeg: PositionIn }
+  | { readonly type: "set-material"; readonly id: string; readonly materialId: string }
   | { readonly type: "delete-piece"; readonly id: string }
   | { readonly type: "duplicate-piece"; readonly id: string; readonly newId: string; readonly stepIn: number };
 
@@ -42,6 +47,36 @@ export function applyDocumentEdit(document: DesignDocument, edit: DocumentEdit):
           piece.id === edit.id
             ? { ...piece, transform: { ...piece.transform, positionIn: [...edit.positionIn] } }
             : piece,
+        ),
+      };
+    case "set-length":
+      if (!hasPiece(document, edit.id)) {
+        return document;
+      }
+      return {
+        ...document,
+        pieces: document.pieces.map((piece) => (piece.id === edit.id ? { ...piece, lengthIn: edit.lengthIn } : piece)),
+      };
+    case "set-rotation":
+      if (!hasPiece(document, edit.id)) {
+        return document;
+      }
+      return {
+        ...document,
+        pieces: document.pieces.map((piece) =>
+          piece.id === edit.id
+            ? { ...piece, transform: { ...piece.transform, rotationDeg: [...edit.rotationDeg] } }
+            : piece,
+        ),
+      };
+    case "set-material":
+      if (!hasPiece(document, edit.id)) {
+        return document;
+      }
+      return {
+        ...document,
+        pieces: document.pieces.map((piece) =>
+          piece.id === edit.id ? { ...piece, materialId: edit.materialId } : piece,
         ),
       };
     case "delete-piece":
@@ -89,6 +124,15 @@ export function duplicateShiftIn(stepIn: number): number {
 }
 
 export function parseSnapStep(raw: string): number | null {
+  return positiveInches(raw);
+}
+
+/** Length is the exact positive inch value. Snap does not apply. */
+export function parseLengthIn(raw: string): number | null {
+  return positiveInches(raw);
+}
+
+function positiveInches(raw: string): number | null {
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : null;
 }

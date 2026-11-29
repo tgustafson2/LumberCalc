@@ -5,6 +5,7 @@ import {
   defaultPieceLengthIn,
   documentToSave,
   duplicateShiftIn,
+  parseLengthIn,
   parseSnapStep,
   pieceAtOrigin,
   snapPosition,
@@ -147,6 +148,36 @@ describe("applyDocumentEdit", () => {
     expect(applyDocumentEdit(document, { type: "delete-piece", id: "missing" })).toBe(document);
   });
 
+  it("stores an exact length and leaves the position unchanged", () => {
+    const next = applyDocumentEdit(document, { type: "set-length", id: rail.id, lengthIn: 48.125 });
+
+    expect(next.pieces[0]!.lengthIn).toBe(48.125);
+    expect(next.pieces[0]!.transform).toEqual(rail.transform);
+    expect(rail.lengthIn).toBe(48);
+  });
+
+  it("returns the same document when it sets the length of an unknown piece id", () => {
+    expect(applyDocumentEdit(document, { type: "set-length", id: "missing", lengthIn: 12 })).toBe(document);
+  });
+
+  it("stores a rotation and leaves the length unchanged", () => {
+    const next = applyDocumentEdit(document, { type: "set-rotation", id: rail.id, rotationDeg: [0, 45.5, 0] });
+
+    expect(next.pieces[0]!.transform.rotationDeg).toEqual([0, 45.5, 0]);
+    expect(next.pieces[0]!.lengthIn).toBe(48);
+  });
+
+  it("stores a new material id and leaves the length unchanged", () => {
+    const next = applyDocumentEdit(document, {
+      type: "set-material",
+      id: rail.id,
+      materialId: "00000000-0000-4000-8000-000000000299",
+    });
+
+    expect(next.pieces[0]!.materialId).toBe("00000000-0000-4000-8000-000000000299");
+    expect(next.pieces[0]!.lengthIn).toBe(48);
+  });
+
   it("duplicates a piece with a new id, the same length, and a shifted position", () => {
     const newId = "00000000-0000-4000-8000-000000000104";
     const source = structuredClone(stile);
@@ -192,6 +223,16 @@ describe("duplicateShiftIn", () => {
     [2, 2],
   ])("step %d shifts by %d", (step, shift) => {
     expect(duplicateShiftIn(step)).toBe(shift);
+  });
+});
+
+describe("parseLengthIn", () => {
+  it("keeps an exact positive length", () => {
+    expect(parseLengthIn("48.125")).toBe(48.125);
+  });
+
+  it.each(["", "0", "-4", "abc"])("rejects %j", (raw) => {
+    expect(parseLengthIn(raw)).toBeNull();
   });
 });
 
