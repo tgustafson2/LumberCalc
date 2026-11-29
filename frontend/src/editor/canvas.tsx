@@ -1,8 +1,10 @@
 import { Canvas } from "@react-three/fiber";
 import { Grid, OrbitControls } from "@react-three/drei";
 import { DoubleSide } from "three";
+import type { DesignDocument } from "../api";
+import { scenePieces } from "./scene";
 
-export function EditorCanvas() {
+export function EditorCanvas(props: { readonly document: DesignDocument }) {
   return (
     <div className="editor-canvas">
       <Canvas camera={{ position: [48, 36, 48], fov: 50 }}>
@@ -18,6 +20,13 @@ export function EditorCanvas() {
           fadeDistance={200}
           side={DoubleSide}
         />
+        {scenePieces(props.document).map((piece) => (
+          <mesh key={piece.id} position={piece.positionIn} quaternion={piece.quaternion}>
+            {/* The 1 in by 1 in cross-section is a placeholder until the material size is read. */}
+            <boxGeometry args={[piece.lengthIn, 1, 1]} />
+            <meshStandardMaterial color="#d8b07a" />
+          </mesh>
+        ))}
         <OrbitControls makeDefault />
       </Canvas>
     </div>
