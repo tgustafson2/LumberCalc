@@ -205,7 +205,8 @@ function DesignDetailRoute() {
 }
 
 function EditorRoute() {
-  return <EditorPage model={editorRoute.useLoaderData()} />;
+  const { api } = editorRoute.useRouteContext();
+  return <EditorPage model={editorRoute.useLoaderData()} api={api} />;
 }
 
 function PatternGalleryRoute() {

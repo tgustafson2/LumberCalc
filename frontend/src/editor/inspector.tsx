@@ -6,7 +6,8 @@ export function PieceInspector(props: {
   readonly piece: DesignPiece | undefined;
   readonly materials: readonly Material[];
   readonly materialsFailed: boolean;
-  readonly onEdit: (edit: DocumentEdit) => void;
+  readonly onEdit: (edit: DocumentEdit, flush?: boolean) => void;
+  readonly onFlush: () => void;
 }) {
   const { piece, onEdit } = props;
   if (piece === undefined) {
@@ -22,7 +23,8 @@ export function PieceInspector(props: {
         Name
         <input
           value={piece.name}
-          onChange={(event) => onEdit({ type: "set-name", id: piece.id, name: event.target.value })}
+          onChange={(event) => onEdit({ type: "set-name", id: piece.id, name: event.target.value }, false)}
+          onBlur={props.onFlush}
         />
       </label>
       <label>

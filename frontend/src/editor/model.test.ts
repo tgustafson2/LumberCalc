@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Design, DesignId, Material, MaterialId } from "../api";
+import type { Design, DesignDocument, DesignId, Material, MaterialId } from "../api";
 import { stubClient } from "../test-client";
-import { loadEditor } from "./model";
+import type { DesignPiece } from "./document";
+import { loadEditor, saveEditorDocument } from "./model";
 
 const designId = "00000000-0000-4000-8000-000000000001" as DesignId;
 
@@ -65,5 +66,51 @@ describe("loadEditor", () => {
       materials: [],
       materialsFailure: { kind: "failed", status: 500, message: "materials failed" },
     });
+  });
+});
+
+describe("saveEditorDocument", () => {
+  const rail: DesignPiece = {
+    id: "00000000-0000-4000-8000-000000000101",
+    name: "rail",
+    materialId: material.id,
+    roughCut: false,
+    lengthIn: 48,
+    continuity: { x: true, y: false, z: false },
+    transform: { positionIn: [1, 2, 3], rotationDeg: [0, 90, 0] },
+  };
+  const saved: DesignDocument = { ...design.document, pieces: [rail] };
+  const edited = { ...saved, pieces: [{ ...rail, quaternion: [0, 0, 0, 1] }] };
+
+  it("sends the loaded name, description, and version with the saved document", async () => {
+    const replaceDesign = vi.fn(async () => ({ kind: "ok" as const, value: { ...design, version: 5 } }));
+
+    const result = await saveEditorDocument(stubClient({ replaceDesign }), design, edited);
+
+    expect(replaceDesign).toHaveBeenCalledWith(
+      designId,
+      { name: "Shelf", description: "A wall shelf", document: saved, version: 4 },
+      { signal: undefined },
+    );
+    expect(result).toEqual({ kind: "saved", version: 5 });
+  });
+
+  it("returns stale for a 409 stale version", async () => {
+    const replaceDesign = async () => ({ kind: "failed" as const, status: 409, message: "stale version" });
+
+    await expect(saveEditorDocument(stubClient({ replaceDesign }), design, edited)).resolves.toEqual({
+      kind: "stale",
+    });
+  });
+
+  it("returns any other failure unchanged", async () => {
+    const conflict = { kind: "failed" as const, status: 409, message: "name taken" };
+
+    await expect(
+      saveEditorDocument(stubClient({ replaceDesign: async () => conflict }), design, edited),
+    ).resolves.toEqual(conflict);
+    await expect(
+      saveEditorDocument(stubClient({ replaceDesign: async () => ({ kind: "unauthorized" }) }), design, edited),
+    ).resolves.toEqual({ kind: "unauthorized" });
   });
 });

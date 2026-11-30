@@ -384,6 +384,11 @@ export function isNotFound(result: V1Failure): boolean {
   return result.kind === "failed" && result.status === 404;
 }
 
+/** A design PUT with an old version gets 409 and does not change the row. */
+export function isStaleVersion(result: V1Failure): boolean {
+  return result.kind === "failed" && result.status === 409 && result.message === "stale version";
+}
+
 function toDesign(wire: Wire["Design"]): Parsed<Design> {
   const summary = toSummary(wire);
   const publication = toPublication(wire.publication);

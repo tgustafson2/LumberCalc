@@ -1,5 +1,6 @@
 import {
   isNotFound,
+  isStaleVersion,
   type Design,
   type DesignId,
   type DesignSummary,
@@ -97,8 +98,6 @@ export type DetailEvent =
   | { readonly type: "stop-work" }
   | { readonly type: "mark-stale" }
   | { readonly type: "load-latest" };
-
-const staleVersionMessage = "stale version";
 
 const publicationControls = {
   unpublished: [{ command: "publish", label: "Publish" }],
@@ -330,8 +329,4 @@ function designIdFromParam(param: string): DesignId | null {
     return null;
   }
   return trimmed as DesignId;
-}
-
-function isStaleVersion(result: V1Failure): boolean {
-  return result.kind === "failed" && result.status === 409 && result.message === staleVersionMessage;
 }

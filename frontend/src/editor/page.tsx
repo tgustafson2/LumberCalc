@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
-import type { Design, Material, V1Failure } from "../api";
+import type { Design, Material, V1Client, V1Failure } from "../api";
 import { FailedResult } from "../failed-result";
+import { mutationView } from "../mutation";
 import { SignedInHeader } from "../signed-in-header";
+import { initialAutosave, isUnsaved, stepAutosave, type AutosaveEvent } from "./autosave";
 import { EditorCanvas, type EditorTool } from "./canvas";
 import { scenePieces } from "./scene";
 import {
@@ -17,9 +19,9 @@ import {
   type PositionIn,
 } from "./document";
 import { BuiltPieceDialog, PieceInspector, PieceMaterialSelect } from "./inspector";
-import type { EditorModel } from "./model";
+import { saveEditorDocument, type EditorModel } from "./model";
 
-export function EditorPage(props: { readonly model: EditorModel }) {
+export function EditorPage(props: { readonly model: EditorModel; readonly api: V1Client }) {
   const router = useRouter();
   if (props.model.kind === "absent") {
     return (
@@ -34,6 +36,7 @@ export function EditorPage(props: { readonly model: EditorModel }) {
   }
   return (
     <DesignEditor
+      api={props.api}
       design={props.model.design}
       materials={props.model.materials}
       materialsFailure={props.model.materialsFailure}
@@ -42,6 +45,7 @@ export function EditorPage(props: { readonly model: EditorModel }) {
 }
 
 function DesignEditor(props: {
+  readonly api: V1Client;
   readonly design: Design;
   readonly materials: readonly Material[];
   readonly materialsFailure: V1Failure | null;
@@ -49,6 +53,21 @@ function DesignEditor(props: {
   const { design, materials, materialsFailure } = props;
   const [loaded, setLoaded] = useState({ id: design.id, version: design.version });
   const [document, setDocument] = useState(design.document);
+  const [autosave, setAutosave] = useState(() => initialAutosave(design.version));
+  const [saveFailure, setSaveFailure] = useState<V1Failure | null>(null);
+  const [reloadFailure, setReloadFailure] = useState<V1Failure | null>(null);
+  const apiRef = useRef(props.api);
+  apiRef.current = props.api;
+  const autosaveRef = useRef(autosave);
+  const documentRef = useRef(document);
+  // The PUT replaces name and description. They come from the last design the server sent.
+  const serverRef = useRef<Pick<Design, "id" | "name" | "description">>(design);
+  // A loader reset or a reload changes the epoch. A response from an older epoch is dropped.
+  const epochRef = useRef(0);
+  const timerRef = useRef<number | undefined>(undefined);
+  const mountedRef = useRef(true);
+  // A debounced edit has no PUT yet. This holds that document until a later effect sends it.
+  const leavingSaveRef = useRef<LeavingSave | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [snapStepIn, setSnapStepIn] = useState(defaultSnapStepIn);
   const [snapDraft, setSnapDraft] = useState(String(defaultSnapStepIn));
@@ -59,12 +78,22 @@ function DesignEditor(props: {
   const [lengthDraft, setLengthDraft] = useState<string | null>(null);
   const [builtOpen, setBuiltOpen] = useState(false);
   if (loaded.id !== design.id || loaded.version !== design.version) {
+    // The timer belongs to the design that is leaving. Keep its unsaved document for the effect that sends it.
+    holdLeavingSave();
+    window.clearTimeout(timerRef.current);
     setLoaded({ id: design.id, version: design.version });
     setDocument(design.document);
     setSelectedId(null);
     setMenu(null);
     setLengthDraft(null);
     setBuiltOpen(false);
+    epochRef.current += 1;
+    documentRef.current = design.document;
+    serverRef.current = design;
+    autosaveRef.current = initialAutosave(design.version);
+    setAutosave(autosaveRef.current);
+    setSaveFailure(null);
+    setReloadFailure(null);
   }
   const material = materials.find((item) => item.id === chosenMaterialId) ?? materials[0];
   const canAdd = materialsFailure === null && material !== undefined;
@@ -79,8 +108,107 @@ function DesignEditor(props: {
   const menuPieceRef = useRef(menuPiece);
   menuPieceRef.current = menuPiece;
 
-  function edit(change: DocumentEdit) {
-    setDocument((current) => applyDocumentEdit(current, change));
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(timerRef.current);
+      const leaving = leavingSaveRef.current ?? takeLeavingSave();
+      leavingSaveRef.current = null;
+      if (leaving !== null) {
+        void saveEditorDocument(apiRef.current, leaving.design, leaving.document);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const leaving = leavingSaveRef.current;
+    leavingSaveRef.current = null;
+    if (leaving !== null) {
+      void saveEditorDocument(apiRef.current, leaving.design, leaving.document);
+    }
+  }, [loaded.id, loaded.version]);
+
+  function holdLeavingSave() {
+    const leaving = takeLeavingSave();
+    if (leaving !== null) {
+      leavingSaveRef.current = leaving;
+    }
+  }
+
+  function takeLeavingSave(): LeavingSave | null {
+    const state = autosaveRef.current;
+    if (state.phase !== "pending" && state.phase !== "failed") {
+      return null;
+    }
+    return {
+      design: { ...serverRef.current, version: state.version },
+      document: documentRef.current,
+    };
+  }
+
+  function dispatch(event: AutosaveEvent) {
+    const { state, effect } = stepAutosave(autosaveRef.current, event);
+    autosaveRef.current = state;
+    setAutosave(state);
+    // An ignored event leaves a pending save as it is, so its timer must keep running.
+    if (effect.type !== "none" || state.phase !== "pending") {
+      window.clearTimeout(timerRef.current);
+    }
+    if (effect.type === "schedule") {
+      timerRef.current = window.setTimeout(() => dispatch({ type: "timer" }), effect.delayMs);
+    } else if (effect.type === "put") {
+      void put(effect.generation, effect.version);
+    }
+  }
+
+  async function put(generation: number, version: number) {
+    const epoch = epochRef.current;
+    const result = await saveEditorDocument(apiRef.current, { ...serverRef.current, version }, documentRef.current);
+    if (epoch !== epochRef.current || !mountedRef.current) {
+      return;
+    }
+    if (result.kind === "saved") {
+      setSaveFailure(null);
+      dispatch({ type: "put-ok", version: result.version, generation });
+    } else if (result.kind === "stale") {
+      dispatch({ type: "put-stale", generation });
+    } else {
+      setSaveFailure(result);
+      dispatch({ type: "put-failed", generation });
+    }
+  }
+
+  async function reload() {
+    const epoch = epochRef.current;
+    const result = await apiRef.current.getDesign(serverRef.current.id);
+    if (epoch !== epochRef.current || !mountedRef.current) {
+      return;
+    }
+    if (result.kind !== "ok") {
+      setReloadFailure(result);
+      return;
+    }
+    epochRef.current += 1;
+    serverRef.current = result.value;
+    documentRef.current = result.value.document;
+    setDocument(result.value.document);
+    setSelectedId(null);
+    setMenu(null);
+    setLengthDraft(null);
+    setReloadFailure(null);
+    dispatch({ type: "reloaded", version: result.value.version });
+  }
+
+  /** flush false waits out the autosave delay. Use it for each keystroke in a text field. */
+  function edit(change: DocumentEdit, flush = true) {
+    const next = applyDocumentEdit(documentRef.current, change);
+    if (next === documentRef.current) {
+      return;
+    }
+    documentRef.current = next;
+    setDocument(next);
+    dispatch({ type: "local-edit", flush });
   }
 
   function commitLength(raw: string) {
@@ -180,7 +308,7 @@ function DesignEditor(props: {
         return;
       }
       event.preventDefault();
-      setDocument((current) => applyDocumentEdit(current, { type: "delete-piece", id }));
+      edit({ type: "delete-piece", id });
       setSelectedId(null);
       setMenu(null);
     }
@@ -259,6 +387,23 @@ function DesignEditor(props: {
           Show nominal size
         </label>
       </div>
+      {autosave.phase === "conflict" && (
+        <div className="editor-save-banner" role="alert">
+          <p>This design was saved in another tab</p>
+          <button type="button" onClick={() => void reload()}>
+            Reload
+          </button>
+          {reloadFailure !== null && <p>{saveFailureText(reloadFailure)}</p>}
+        </div>
+      )}
+      <p className="editor-save-status" role="status">
+        {isUnsaved(autosave.phase) ? "Unsaved" : ""}
+      </p>
+      {autosave.phase === "failed" && saveFailure !== null && (
+        <p className="editor-save-banner" role="alert">
+          {saveFailureText(saveFailure)}
+        </p>
+      )}
       <div className="editor-layout">
         <div className="editor-stage">
           <EditorCanvas
@@ -328,10 +473,21 @@ function DesignEditor(props: {
           materials={materials}
           materialsFailed={materialsFailure !== null}
           onEdit={edit}
+          onFlush={() => dispatch({ type: "flush" })}
         />
       </div>
     </main>
   );
+}
+
+type LeavingSave = {
+  readonly design: Pick<Design, "id" | "name" | "description" | "version">;
+  readonly document: Design["document"];
+};
+
+function saveFailureText(failure: V1Failure): string {
+  const view = mutationView(failure);
+  return view.kind === "session" ? "Sign in again to save this design." : view.message;
 }
 
 function missingMaterialNotice(name: string | undefined): string {
