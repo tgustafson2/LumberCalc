@@ -311,6 +311,9 @@ func (s *Store) Optimize(ctx context.Context, owner UserID, id DesignID, choice 
 	}
 	job, err := cutlistJob(in)
 	if err != nil {
+		if errors.Is(err, cutlist.ErrInfeasible) {
+			return s.finishFailed(ctx, meta, Failure{Code: FailureInfeasible})
+		}
 		return Run{}, s.abandon(ctx, meta.ID, err)
 	}
 	gaps, err := priceGaps(job)

@@ -54,6 +54,24 @@ func TestDocumentRejects(t *testing.T) {
 			in:   documentWithTwoSpliceJoints(pieceID),
 			want: store.DocumentError{Pointer: "/connections/1", Problem: "duplicates the splice joint /connections/0"},
 		},
+		{
+			name: "section thickness is not positive",
+			in: `{
+				"schemaVersion": 1,
+				"units": "in",
+				"pieces": [{
+					"id": "` + pieceID + `",
+					"name": "post",
+					"materialId": "` + otherID + `",
+					"lengthIn": 96,
+					"section": {"thicknessIn": 0, "widthIn": 3.5},
+					"continuity": {"x": true, "y": true, "z": true},
+					"transform": {"positionIn": [0, 0, 0], "rotationDeg": [0, 0, 0]}
+				}],
+				"connections": []
+			}`,
+			want: store.DocumentError{Pointer: "/pieces/0/section/thicknessIn", Problem: "is not a positive length"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,6 +106,35 @@ func TestZeroDocumentMarshalsToTheEmptyDocument(t *testing.T) {
 	}
 	if string(got) != emptyDocument {
 		t.Fatalf("marshal = %s, want %s", got, emptyDocument)
+	}
+}
+
+func TestDocumentKeepsASection(t *testing.T) {
+	raw := `{
+		"schemaVersion": 1,
+		"units": "in",
+		"pieces": [{
+			"id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+			"name": "post",
+			"materialId": "11111111-2222-4333-8444-555555555555",
+			"lengthIn": 96,
+			"section": {"thicknessIn": 3, "widthIn": 3.5},
+			"continuity": {"x": false, "y": false, "z": false},
+			"transform": {"positionIn": [0, 0, 0], "rotationDeg": [0, 0, 0]}
+		}],
+		"connections": []
+	}`
+	var doc store.Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"schemaVersion":1,"units":"in","pieces":[{"id":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","name":"post","materialId":"11111111-2222-4333-8444-555555555555","roughCut":false,"lengthIn":96,"section":{"thicknessIn":3,"widthIn":3.5},"continuity":{"x":false,"y":false,"z":false},"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}}],"connections":[]}`
+	if string(got) != want {
+		t.Fatalf("marshal = %s, want %s", got, want)
 	}
 }
 

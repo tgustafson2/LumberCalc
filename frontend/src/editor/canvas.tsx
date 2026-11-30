@@ -29,9 +29,6 @@ export function EditorCanvas(props: {
   readonly snapStepIn: number;
   readonly showNominal: boolean;
   readonly tool: EditorTool;
-  readonly lengthDraft: string;
-  readonly onLengthDraft: (value: string) => void;
-  readonly onLengthCommit: (raw: string) => void;
   readonly onSelect: (id: string | null) => void;
   readonly onMove: (id: string, positionIn: PositionIn) => void;
   readonly onRotate: (id: string, rotationDeg: PositionIn) => void;
@@ -103,31 +100,6 @@ export function EditorCanvas(props: {
               <lineSegments geometry={unitBoxEdges} scale={piece.box.nominal} raycast={ignorePointer}>
                 <lineBasicMaterial color="#8ab4f8" />
               </lineSegments>
-            )}
-            {piece.id === selectedId && (
-              <Html position={[0, piece.box.solid[1] / 2 + 1, 0]} center>
-                <form
-                  className="editor-length"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const field = event.currentTarget.elements.namedItem("length");
-                    props.onLengthCommit(field instanceof HTMLInputElement ? field.value : "");
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                >
-                  <label>
-                    Length (in)
-                    <input
-                      name="length"
-                      inputMode="decimal"
-                      aria-label="Length (in)"
-                      value={props.lengthDraft}
-                      onChange={(event) => props.onLengthDraft(event.target.value)}
-                      onBlur={(event) => props.onLengthCommit(event.currentTarget.value)}
-                    />
-                  </label>
-                </form>
-              </Html>
             )}
           </mesh>
         ))}

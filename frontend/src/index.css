@@ -58,19 +58,6 @@ form label {
   color: #ffffff;
 }
 
-.editor-length {
-  background: #ffffff;
-  padding: 0.25rem 0.4rem;
-  border: 1px solid #cccccc;
-  font-size: 0.85rem;
-  white-space: nowrap;
-}
-
-.editor-length input {
-  width: 5rem;
-  margin-inline-start: 0.35rem;
-}
-
 .editor-grid-note {
   color: #d0d0d0;
   font-size: 12px;
@@ -91,9 +78,86 @@ form label {
   background: #ffffff;
 }
 
+.editor-menu input,
+.editor-menu select {
+  display: block;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.editor-layout {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-block-start: 1rem;
+}
+
 .editor-stage {
   position: relative;
-  margin-block-start: 1rem;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.editor-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 0 0 16rem;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border: 1px solid #cccccc;
+  background: #ffffff;
+}
+
+.editor-inspector p {
+  margin: 0;
+}
+
+.editor-inspector fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.editor-inspector input:not([type="checkbox"]),
+.editor-inspector select {
+  display: block;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.editor-dialog {
+  border: 1px solid #cccccc;
+  padding: 1rem;
+  min-inline-size: 18rem;
+}
+
+.editor-dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+.editor-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.editor-dialog h2,
+.editor-dialog p {
+  margin: 0;
+}
+
+.editor-dialog input {
+  display: block;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.editor-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
 }
 
 .editor-canvas {

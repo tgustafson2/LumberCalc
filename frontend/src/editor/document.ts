@@ -6,11 +6,15 @@ type DesignConnection = DesignDocument["connections"][number];
 
 export type PositionIn = readonly [number, number, number];
 
+export type Continuity = { readonly x: boolean; readonly y: boolean; readonly z: boolean };
+
 /**
- * move-piece stores the position it is given. The pointer snaps before it sends the edit.
+ * move-piece stores the position it is given. The canvas pointer snaps before it sends the edit.
  * set-length stores lengthIn as given. Snap does not apply to length.
  * set-rotation stores rotationDeg as given. The axes are X, Y, Z in degrees.
- * set-material stores the material id. The mesh size is read from that material.
+ * set-material stores the material id. The mesh size is read from that material and roughCut.
+ * set-name stores the name as given. It does not trim.
+ * set-section stores the finished thickness and width. Snap does not apply.
  * delete-piece also removes every connection whose pieceAId or pieceBId is that id.
  * duplicate-piece copies schema fields only, assigns newId, and sets the position to
  * snap(source position + [duplicateShiftIn(stepIn), 0, 0], stepIn). It does not copy connections.
@@ -21,6 +25,10 @@ export type DocumentEdit =
   | { readonly type: "set-length"; readonly id: string; readonly lengthIn: number }
   | { readonly type: "set-rotation"; readonly id: string; readonly rotationDeg: PositionIn }
   | { readonly type: "set-material"; readonly id: string; readonly materialId: string }
+  | { readonly type: "set-name"; readonly id: string; readonly name: string }
+  | { readonly type: "set-rough-cut"; readonly id: string; readonly roughCut: boolean }
+  | { readonly type: "set-continuity"; readonly id: string; readonly continuity: Continuity }
+  | { readonly type: "set-section"; readonly id: string; readonly thicknessIn: number; readonly widthIn: number }
   | { readonly type: "delete-piece"; readonly id: string }
   | { readonly type: "duplicate-piece"; readonly id: string; readonly newId: string; readonly stepIn: number };
 
@@ -38,47 +46,32 @@ export function applyDocumentEdit(document: DesignDocument, edit: DocumentEdit):
       }
       return { ...document, pieces: [...document.pieces, savedPiece(edit.piece)] };
     case "move-piece":
-      if (!hasPiece(document, edit.id)) {
-        return document;
-      }
-      return {
-        ...document,
-        pieces: document.pieces.map((piece) =>
-          piece.id === edit.id
-            ? { ...piece, transform: { ...piece.transform, positionIn: [...edit.positionIn] } }
-            : piece,
-        ),
-      };
+      return updatePiece(document, edit.id, (piece) => ({
+        ...piece,
+        transform: { ...piece.transform, positionIn: [...edit.positionIn] },
+      }));
     case "set-length":
-      if (!hasPiece(document, edit.id)) {
-        return document;
-      }
-      return {
-        ...document,
-        pieces: document.pieces.map((piece) => (piece.id === edit.id ? { ...piece, lengthIn: edit.lengthIn } : piece)),
-      };
+      return updatePiece(document, edit.id, (piece) => ({ ...piece, lengthIn: edit.lengthIn }));
     case "set-rotation":
-      if (!hasPiece(document, edit.id)) {
-        return document;
-      }
-      return {
-        ...document,
-        pieces: document.pieces.map((piece) =>
-          piece.id === edit.id
-            ? { ...piece, transform: { ...piece.transform, rotationDeg: [...edit.rotationDeg] } }
-            : piece,
-        ),
-      };
+      return updatePiece(document, edit.id, (piece) => ({
+        ...piece,
+        transform: { ...piece.transform, rotationDeg: [...edit.rotationDeg] },
+      }));
     case "set-material":
-      if (!hasPiece(document, edit.id)) {
-        return document;
-      }
-      return {
-        ...document,
-        pieces: document.pieces.map((piece) =>
-          piece.id === edit.id ? { ...piece, materialId: edit.materialId } : piece,
-        ),
-      };
+      return updatePiece(document, edit.id, (piece) => ({ ...piece, materialId: edit.materialId }));
+    case "set-name":
+      return updatePiece(document, edit.id, (piece) => ({ ...piece, name: edit.name }));
+    case "set-rough-cut":
+      return updatePiece(document, edit.id, (piece) => ({ ...piece, roughCut: edit.roughCut }));
+    case "set-continuity": {
+      const { x, y, z } = edit.continuity;
+      return updatePiece(document, edit.id, (piece) => ({ ...piece, continuity: { x, y, z } }));
+    }
+    case "set-section":
+      return updatePiece(document, edit.id, (piece) => ({
+        ...piece,
+        section: { thicknessIn: edit.thicknessIn, widthIn: edit.widthIn },
+      }));
     case "delete-piece":
       if (!hasPiece(document, edit.id)) {
         return document;
@@ -153,6 +146,27 @@ export function pieceAtOrigin(input: {
   };
 }
 
+/** A piece whose finished size is not one board. Every side can be more than one board. */
+export function builtPiece(input: {
+  readonly id: string;
+  readonly material: { readonly id: string; readonly name: string };
+  readonly thicknessIn: number;
+  readonly widthIn: number;
+  readonly lengthIn: number;
+}): DesignPiece {
+  const name = input.material.name.trim() === "" ? "Built piece" : `${input.material.name} built`;
+  return {
+    id: input.id,
+    name,
+    materialId: input.material.id,
+    roughCut: false,
+    lengthIn: input.lengthIn,
+    section: { thicknessIn: input.thicknessIn, widthIn: input.widthIn },
+    continuity: { x: false, y: false, z: false },
+    transform: { positionIn: [0, 0, 0], rotationDeg: [0, 0, 0] },
+  };
+}
+
 /** Copies only schema fields, so an extra field such as a quaternion does not reach the API. */
 export function documentToSave(document: DesignDocument): DesignDocument {
   return {
@@ -172,6 +186,18 @@ function hasPiece(document: DesignDocument, id: string): boolean {
   return document.pieces.some((piece) => piece.id === id);
 }
 
+/** Returns the same document when no piece has the id. The other pieces keep their references. */
+function updatePiece(
+  document: DesignDocument,
+  id: string,
+  change: (piece: DesignPiece) => DesignPiece,
+): DesignDocument {
+  if (!hasPiece(document, id)) {
+    return document;
+  }
+  return { ...document, pieces: document.pieces.map((piece) => (piece.id === id ? change(piece) : piece)) };
+}
+
 function snapValue(value: number, stepIn: number): number {
   return cleanDecimal(Math.round(value / stepIn) * stepIn, stepIn);
 }
@@ -188,7 +214,7 @@ function decimalPlaces(step: number): number {
 }
 
 function savedPiece(piece: DesignPiece): DesignPiece {
-  return {
+  const saved: DesignPiece = {
     id: piece.id,
     name: piece.name,
     materialId: piece.materialId,
@@ -197,6 +223,10 @@ function savedPiece(piece: DesignPiece): DesignPiece {
     continuity: { x: piece.continuity.x, y: piece.continuity.y, z: piece.continuity.z },
     transform: { positionIn: vec3(piece.transform.positionIn), rotationDeg: vec3(piece.transform.rotationDeg) },
   };
+  if (piece.section !== undefined) {
+    saved.section = { thicknessIn: piece.section.thicknessIn, widthIn: piece.section.widthIn };
+  }
+  return saved;
 }
 
 function savedConnection(connection: DesignConnection): DesignConnection {

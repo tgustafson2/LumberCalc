@@ -39,6 +39,13 @@ func TestDocumentJSONMatchesTheOpenAPISchemas(t *testing.T) {
 	if got := pieceMaterial(t, pattern, 1); got != nil {
 		t.Fatalf("pattern private materialId = %v, want null", got)
 	}
+
+	sectionRaw := `{"schemaVersion":1,"units":"in","pieces":[{"id":"00000000-0000-4000-8000-000000000003","name":"post","materialId":"` + schemaSystemMaterial + `","lengthIn":96,"section":{"thicknessIn":3,"widthIn":3.5},"continuity":{"x":false,"y":false,"z":false},"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}}],"connections":[]}`
+	var sectionDoc Document
+	if err := json.Unmarshal([]byte(sectionRaw), &sectionDoc); err != nil {
+		t.Fatal(err)
+	}
+	visitSchema(t, spec, "DesignDocument", sectionDoc)
 }
 
 func visitSchema(t *testing.T, spec *openapi3.T, name string, value any) map[string]any {

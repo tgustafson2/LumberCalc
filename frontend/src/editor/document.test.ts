@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { DesignDocument } from "../api";
+import type { DesignDocument, Material, MaterialId } from "../api";
 import {
   applyDocumentEdit,
+  builtPiece,
   defaultPieceLengthIn,
   documentToSave,
   duplicateShiftIn,
@@ -51,6 +52,24 @@ const document: DesignDocument = {
 };
 
 const pieceIds = (doc: DesignDocument) => doc.pieces.map((piece) => piece.id);
+
+function material(id: string, sizes: Partial<Material>): Material {
+  return {
+    id: id as MaterialId,
+    name: "2x4",
+    species: null,
+    grade: null,
+    system: true,
+    nominalThicknessIn: 2,
+    nominalWidthIn: 4,
+    actualThicknessIn: 1.5,
+    actualWidthIn: 3.5,
+    roughThicknessIn: 1.75,
+    roughWidthIn: 3.5,
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...sizes,
+  };
+}
 
 describe("documentToSave", () => {
   it("keeps piece ids in order and deep-equals a loaded document with no edits", () => {
@@ -178,6 +197,78 @@ describe("applyDocumentEdit", () => {
     expect(next.pieces[0]!.lengthIn).toBe(48);
   });
 
+  it("stores a new name and leaves the other piece and the length", () => {
+    const next = applyDocumentEdit(document, { type: "set-name", id: rail.id, name: " top rail " });
+
+    expect(next.pieces[0]!.name).toBe(" top rail ");
+    expect(next.pieces[0]!.lengthIn).toBe(48);
+    expect(next.pieces[1]).toBe(stile);
+  });
+
+  it("returns the same document when it names an unknown piece id", () => {
+    expect(applyDocumentEdit(document, { type: "set-name", id: "missing", name: "x" })).toBe(document);
+  });
+
+  it("stores rough cut and the scene solid uses rough or dressed inches", () => {
+    const twoByFour = material(rail.materialId, {});
+    const exact = applyDocumentEdit(document, { type: "set-length", id: rail.id, lengthIn: 48.125 });
+
+    const rough = applyDocumentEdit(exact, { type: "set-rough-cut", id: rail.id, roughCut: true });
+    const dressed = applyDocumentEdit(rough, { type: "set-rough-cut", id: rail.id, roughCut: false });
+
+    expect(rough.pieces[0]!.roughCut).toBe(true);
+    expect(dressed.pieces[0]!.roughCut).toBe(false);
+    expect(scenePieces(rough, [twoByFour])[0]!.box.solid).toEqual([48.125, 1.75, 3.5]);
+    expect(scenePieces(dressed, [twoByFour])[0]!.box.solid).toEqual([48.125, 1.5, 3.5]);
+  });
+
+  it("stores a finished section and the scene solid uses that size", () => {
+    const twoByFour = material(rail.materialId, {});
+    const next = applyDocumentEdit(document, {
+      type: "set-section",
+      id: rail.id,
+      thicknessIn: 3,
+      widthIn: 3.5,
+    });
+
+    expect(next.pieces[0]!.section).toEqual({ thicknessIn: 3, widthIn: 3.5 });
+    expect(scenePieces(next, [twoByFour])[0]!.box.solid).toEqual([48, 3, 3.5]);
+    expect(documentToSave(next).pieces[0]!.section).toEqual({ thicknessIn: 3, widthIn: 3.5 });
+    expect(documentToSave(document).pieces[0]).not.toHaveProperty("section");
+  });
+
+  it("changes the scene solid with the material and keeps the exact length", () => {
+    const twoByFour = material(rail.materialId, {});
+    const twoBySix = material("00000000-0000-4000-8000-000000000202", {
+      nominalWidthIn: 6,
+      actualWidthIn: 5.5,
+      roughWidthIn: 5.5,
+    });
+    const exact = applyDocumentEdit(document, { type: "set-length", id: rail.id, lengthIn: 48.125 });
+
+    const next = applyDocumentEdit(exact, { type: "set-material", id: rail.id, materialId: twoBySix.id });
+
+    expect(next.pieces[0]!.lengthIn).toBe(48.125);
+    expect(scenePieces(next, [twoByFour, twoBySix])[0]!.box.solid).toEqual([48.125, 1.5, 5.5]);
+  });
+
+  it("stores one continuity axis and keeps the other two", () => {
+    const next = applyDocumentEdit(document, {
+      type: "set-continuity",
+      id: stile.id,
+      continuity: { ...stile.continuity, z: true },
+    });
+
+    expect(next.pieces[1]!.continuity).toEqual({ x: false, y: true, z: true });
+    expect(stile.continuity).toEqual({ x: false, y: true, z: false });
+  });
+
+  it("returns the same document when it sets the continuity of an unknown piece id", () => {
+    expect(
+      applyDocumentEdit(document, { type: "set-continuity", id: "missing", continuity: { x: true, y: true, z: true } }),
+    ).toBe(document);
+  });
+
   it("duplicates a piece with a new id, the same length, and a shifted position", () => {
     const newId = "00000000-0000-4000-8000-000000000104";
     const source = structuredClone(stile);
@@ -253,5 +344,23 @@ describe("pieceAtOrigin", () => {
     expect(piece.lengthIn).toBe(defaultPieceLengthIn);
     expect(piece.lengthIn).toBe(96);
     expect(piece.transform.positionIn).toEqual([0, 0, 0]);
+  });
+
+  it("is continuous on the length axis only", () => {
+    const piece = pieceAtOrigin({ id: "new", materialId: rail.materialId, name: "2x4" });
+
+    expect(piece.continuity).toEqual({ x: true, y: false, z: false });
+  });
+});
+
+describe("builtPiece", () => {
+  it("stores the finished size and can split on every side", () => {
+    const lumber = material(rail.materialId, {});
+    const piece = builtPiece({ id: "built", material: lumber, thicknessIn: 3, widthIn: 3.5, lengthIn: 48.125 });
+
+    expect(piece.name).toBe("2x4 built");
+    expect(piece.section).toEqual({ thicknessIn: 3, widthIn: 3.5 });
+    expect(piece.continuity).toEqual({ x: false, y: false, z: false });
+    expect(piece.lengthIn).toBe(48.125);
   });
 });

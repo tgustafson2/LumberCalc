@@ -1337,6 +1337,8 @@ components:
         lengthIn:
           type: number
           description: Exact inch length. The numeric value stays exact. An exponent form can come back as a plain decimal.
+        section:
+          $ref: "#/components/schemas/PieceSection"
         continuity:
           $ref: "#/components/schemas/DesignContinuity"
         transform:
@@ -1381,15 +1383,29 @@ components:
         lengthIn:
           type: number
           description: Exact inch length. The numeric value stays exact. An exponent form can come back as a plain decimal.
+        section:
+          $ref: "#/components/schemas/PieceSection"
         continuity:
           $ref: "#/components/schemas/DesignContinuity"
         transform:
           $ref: "#/components/schemas/DesignTransform"
+    PieceSection:
+      type: object
+      additionalProperties: false
+      required: [thicknessIn, widthIn]
+      description: Finished size of a piece that is not one board. Local Y is thicknessIn. Local Z is widthIn. The material is the lumber this size is made from. Absent on a piece that uses the material size.
+      properties:
+        thicknessIn:
+          type: number
+          description: Exact inches. The numeric value stays exact.
+        widthIn:
+          type: number
+          description: Exact inches. The numeric value stays exact.
     DesignContinuity:
       type: object
       additionalProperties: false
       required: [x, y, z]
-      description: One flag per local axis of the piece, before rotationDeg. Local x is the length axis. lengthIn measures local x. When x is true, the length is one demand from one board. When x is false, the optimizer can cut the length from more than one board. v1 reads x only. v1 stores y and z and does not read them. The material sets the thickness and the width.
+      description: One flag per local axis, before rotationDeg. Local x is the length. When x is true, the length stays on one board. When x is false, the length can come from more than one board. On a piece with section, y and z use the same rule for thickness and width. On a piece without section, y and z are stored and the material size is one board.
       properties:
         x:
           type: boolean

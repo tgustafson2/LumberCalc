@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"lumbercalc/backend/internal/cutlist"
@@ -79,6 +80,54 @@ func TestJobIgnoresWasteBetweenTwoPieces(t *testing.T) {
 	}
 	if job.Demands[1].Continuous != false || !job.Demands[1].SpliceWaste.IsZero() || job.Demands[1].Length.String() != "36" {
 		t.Fatalf("stile = %+v", job.Demands[1])
+	}
+}
+
+func TestJobRepeatsASectionPieceOncePerBoard(t *testing.T) {
+	raw := `{"schemaVersion":1,"units":"in","pieces":[{
+		"id":"` + beamID + `","name":"post","materialId":"` + matID + `","lengthIn":96,
+		"section":{"thicknessIn":4,"widthIn":4},
+		"continuity":{"x":true,"y":false,"z":true},
+		"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}
+	}],"connections":[]}`
+	var doc Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	job := mustJob(t, doc)
+	if len(job.Demands) != 2 {
+		t.Fatalf("demands = %d, want 2", len(job.Demands))
+	}
+	for _, piece := range job.Demands {
+		if piece.ID != beamID || piece.Length.String() != "96" || !piece.Continuous {
+			t.Fatalf("demand = %+v", piece)
+		}
+	}
+}
+
+func TestJobRejectsASectionThatDoesNotTile(t *testing.T) {
+	raw := `{"schemaVersion":1,"units":"in","pieces":[{
+		"id":"` + beamID + `","name":"post","materialId":"` + matID + `","lengthIn":96,
+		"section":{"thicknessIn":3,"widthIn":3.5},
+		"continuity":{"x":true,"y":true,"z":true},
+		"transform":{"positionIn":[0,0,0],"rotationDeg":[0,0,0]}
+	}],"connections":[]}`
+	var doc Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	basis, err := ParseDimensionBasis("actual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags, err := NewOptimizeFlags(solver.Length{}, basis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materials := map[MaterialID]Material{doc.materialIDs()[0]: testMaterial(t, doc.materialIDs()[0])}
+	_, err = cutlistJob(OptimizeInput{Document: doc, Flags: flags, materials: materials})
+	if !errors.Is(err, cutlist.ErrInfeasible) {
+		t.Fatalf("err = %v, want infeasible", err)
 	}
 }
 

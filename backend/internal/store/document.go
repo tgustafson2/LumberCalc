@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"lumbercalc/backend/internal/solver"
 )
 
 // Document is a design document at schema version 1.
@@ -41,8 +43,16 @@ type piece struct {
 	materialID string
 	roughCut   bool
 	lengthIn   jsonNumber
+	section    *section
 	continuity continuity
 	transform  transform
+}
+
+// section is the finished size of a piece that is not one board.
+// Nil means the piece uses the material size.
+type section struct {
+	thickness jsonNumber
+	width     jsonNumber
 }
 
 type continuity struct {
@@ -191,6 +201,7 @@ func (d Document) wire(materialID func(string) *string) wireDocument {
 			MaterialID: materialID(p.materialID),
 			RoughCut:   p.roughCut,
 			LengthIn:   json.Number(p.lengthIn),
+			Section:    wireSectionOf(p.section),
 			Continuity: wireContinuity{X: p.continuity.x, Y: p.continuity.y, Z: p.continuity.z},
 			Transform: wireTransform{
 				PositionIn:  p.transform.position,
@@ -235,8 +246,21 @@ type wirePiece struct {
 	MaterialID *string        `json:"materialId"`
 	RoughCut   bool           `json:"roughCut"`
 	LengthIn   json.Number    `json:"lengthIn"`
+	Section    *wireSection   `json:"section,omitempty"`
 	Continuity wireContinuity `json:"continuity"`
 	Transform  wireTransform  `json:"transform"`
+}
+
+type wireSection struct {
+	ThicknessIn json.Number `json:"thicknessIn"`
+	WidthIn     json.Number `json:"widthIn"`
+}
+
+func wireSectionOf(value *section) *wireSection {
+	if value == nil {
+		return nil
+	}
+	return &wireSection{ThicknessIn: json.Number(value.thickness), WidthIn: json.Number(value.width)}
 }
 
 type wireContinuity struct {
@@ -337,7 +361,7 @@ func parsePiece(raw []byte, index int, seen map[string]int) (piece, error) {
 	if err != nil {
 		return piece{}, &DocumentError{Pointer: at, Problem: "is not an object"}
 	}
-	if key, ok := unknownKey(obj, "id", "name", "materialId", "roughCut", "lengthIn", "continuity", "transform"); ok {
+	if key, ok := unknownKey(obj, "id", "name", "materialId", "roughCut", "lengthIn", "section", "continuity", "transform"); ok {
 		return piece{}, &DocumentError{Pointer: at + "/" + key, Problem: "is not a known field"}
 	}
 	id, err := requiredUUID(obj, at, "id")
@@ -367,6 +391,10 @@ func parsePiece(raw []byte, index int, seen map[string]int) (piece, error) {
 	if err != nil {
 		return piece{}, err
 	}
+	size, err := parsePieceSection(obj, at)
+	if err != nil {
+		return piece{}, err
+	}
 	flags, err := parseContinuity(obj, at)
 	if err != nil {
 		return piece{}, err
@@ -381,9 +409,47 @@ func parsePiece(raw []byte, index int, seen map[string]int) (piece, error) {
 		materialID: materialID,
 		roughCut:   rough,
 		lengthIn:   length,
+		section:    size,
 		continuity: flags,
 		transform:  place,
 	}, nil
+}
+
+func parsePieceSection(obj map[string]json.RawMessage, at string) (*section, error) {
+	raw, ok := obj["section"]
+	if !ok {
+		return nil, nil
+	}
+	body, err := decodeObject(raw)
+	if err != nil {
+		return nil, &DocumentError{Pointer: at + "/section", Problem: "is not an object"}
+	}
+	if key, ok := unknownKey(body, "thicknessIn", "widthIn"); ok {
+		return nil, &DocumentError{Pointer: at + "/section/" + key, Problem: "is not a known field"}
+	}
+	thickness, err := requiredNumber(body, at+"/section", "thicknessIn")
+	if err != nil {
+		return nil, err
+	}
+	if err := positiveLength(thickness, at+"/section/thicknessIn"); err != nil {
+		return nil, err
+	}
+	width, err := requiredNumber(body, at+"/section", "widthIn")
+	if err != nil {
+		return nil, err
+	}
+	if err := positiveLength(width, at+"/section/widthIn"); err != nil {
+		return nil, err
+	}
+	return &section{thickness: thickness, width: width}, nil
+}
+
+func positiveLength(token jsonNumber, pointer string) error {
+	length, err := solver.ParseLength(string(token))
+	if err != nil || length.IsZero() {
+		return &DocumentError{Pointer: pointer, Problem: "is not a positive length"}
+	}
+	return nil
 }
 
 func parseContinuity(obj map[string]json.RawMessage, at string) (continuity, error) {

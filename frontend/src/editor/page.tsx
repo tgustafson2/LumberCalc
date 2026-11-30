@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { Design, Material, V1Failure } from "../api";
 import { FailedResult } from "../failed-result";
@@ -10,11 +10,13 @@ import {
   defaultSnapStepIn,
   parseLengthIn,
   parseSnapStep,
+  builtPiece,
   pieceAtOrigin,
   snapPosition,
   type DocumentEdit,
   type PositionIn,
 } from "./document";
+import { BuiltPieceDialog, PieceInspector, PieceMaterialSelect } from "./inspector";
 import type { EditorModel } from "./model";
 
 export function EditorPage(props: { readonly model: EditorModel }) {
@@ -55,12 +57,14 @@ function DesignEditor(props: {
   const [tool, setTool] = useState<EditorTool>("move");
   const [menu, setMenu] = useState<{ readonly id: string; readonly x: number; readonly y: number } | null>(null);
   const [lengthDraft, setLengthDraft] = useState<string | null>(null);
+  const [builtOpen, setBuiltOpen] = useState(false);
   if (loaded.id !== design.id || loaded.version !== design.version) {
     setLoaded({ id: design.id, version: design.version });
     setDocument(design.document);
     setSelectedId(null);
     setMenu(null);
     setLengthDraft(null);
+    setBuiltOpen(false);
   }
   const material = materials.find((item) => item.id === chosenMaterialId) ?? materials[0];
   const canAdd = materialsFailure === null && material !== undefined;
@@ -71,11 +75,29 @@ function DesignEditor(props: {
     pieces.some((piece) => piece.id === selectedId && piece.box.kind === "missing-material");
   const selectedPiece = document.pieces.find((piece) => piece.id === selectedId);
   const menuPiece = document.pieces.find((piece) => piece.id === menu?.id);
-  const lengthShown = lengthDraft ?? (selectedPiece === undefined ? "" : String(selectedPiece.lengthIn));
+  const lengthShown = lengthDraft ?? (menuPiece === undefined ? "" : String(menuPiece.lengthIn));
+  const menuPieceRef = useRef(menuPiece);
+  menuPieceRef.current = menuPiece;
 
   function edit(change: DocumentEdit) {
     setDocument((current) => applyDocumentEdit(current, change));
   }
+
+  function commitLength(raw: string) {
+    const piece = menuPieceRef.current;
+    setLengthDraft(null);
+    if (piece === undefined) {
+      return;
+    }
+    const lengthIn = parseLengthIn(raw);
+    if (lengthIn === null || lengthIn === piece.lengthIn) {
+      return;
+    }
+    edit({ type: "set-length", id: piece.id, lengthIn });
+  }
+
+  const commitLengthRef = useRef(commitLength);
+  commitLengthRef.current = commitLength;
 
   function onSelect(id: string | null) {
     setSelectedId(id);
@@ -91,18 +113,6 @@ function DesignEditor(props: {
     edit({ type: "set-rotation", id, rotationDeg });
   }
 
-  function onLengthCommit(raw: string) {
-    if (selectedId === null) {
-      return;
-    }
-    const lengthIn = parseLengthIn(raw);
-    setLengthDraft(null);
-    if (lengthIn === null || selectedPiece === undefined || lengthIn === selectedPiece.lengthIn) {
-      return;
-    }
-    edit({ type: "set-length", id: selectedId, lengthIn });
-  }
-
   function onAdd() {
     if (material === undefined) {
       return;
@@ -111,6 +121,23 @@ function DesignEditor(props: {
     const name = material.name.trim() === "" ? "Piece" : material.name;
     edit({ type: "add-piece", piece: pieceAtOrigin({ id, materialId: material.id, name }) });
     setSelectedId(id);
+  }
+
+  function onAddBuilt() {
+    if (material === undefined) {
+      return;
+    }
+    setBuiltOpen(true);
+  }
+
+  function onConfirmBuilt(size: { readonly thicknessIn: number; readonly widthIn: number; readonly lengthIn: number }) {
+    if (material === undefined) {
+      return;
+    }
+    const id = crypto.randomUUID();
+    edit({ type: "add-piece", piece: builtPiece({ id, material, ...size }) });
+    setSelectedId(id);
+    setBuiltOpen(false);
   }
 
   function onDuplicate() {
@@ -129,6 +156,10 @@ function DesignEditor(props: {
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Element && event.target.closest(".editor-menu") !== null) {
         return;
+      }
+      const field = window.document.querySelector(".editor-menu input[name='length']");
+      if (field instanceof HTMLInputElement) {
+        commitLengthRef.current(field.value);
       }
       setMenu(null);
     }
@@ -163,6 +194,9 @@ function DesignEditor(props: {
       <Link to="/designs/$designId" params={{ designId: design.id }}>
         Design
       </Link>
+      {builtOpen && material !== undefined && (
+        <BuiltPieceDialog material={material} onAdd={onConfirmBuilt} onCancel={() => setBuiltOpen(false)} />
+      )}
       {materialsFailure !== null && (
         <p>Materials did not load. Existing pieces can still move. Each box is a placeholder.</p>
       )}
@@ -183,6 +217,9 @@ function DesignEditor(props: {
         </label>
         <button type="button" disabled={!canAdd} onClick={onAdd}>
           Add piece
+        </button>
+        <button type="button" disabled={!canAdd} onClick={onAddBuilt}>
+          Add built piece
         </button>
         <button type="button" disabled={selectedId === null} onClick={onDuplicate}>
           Duplicate
@@ -222,60 +259,76 @@ function DesignEditor(props: {
           Show nominal size
         </label>
       </div>
-      <div className="editor-stage">
-        <EditorCanvas
-          pieces={pieces}
-          selectedId={selectedId}
-          snapStepIn={snapStepIn}
-          showNominal={showNominal}
-          tool={tool}
-          lengthDraft={lengthShown}
-          onLengthDraft={setLengthDraft}
-          onLengthCommit={onLengthCommit}
-          onSelect={onSelect}
-          onMove={onMove}
-          onRotate={onRotate}
-          onPieceMenu={(id, x, y) => setMenu({ id, x, y })}
-        />
-        {menuPiece !== undefined && menu !== null && (
-          <div className="editor-menu" style={{ left: menu.x, top: menu.y }} role="menu">
-            <button
-              type="button"
-              onClick={() => {
-                edit({ type: "delete-piece", id: menuPiece.id });
-                setSelectedId(null);
-                setMenu(null);
-              }}
-            >
-              Delete
-            </button>
-            <label>
-              Material
-              <select
-                value={menuPiece.materialId}
-                disabled={materialsFailure !== null || materials.length === 0}
-                onChange={(event) => {
-                  edit({ type: "set-material", id: menuPiece.id, materialId: event.target.value });
+      <div className="editor-layout">
+        <div className="editor-stage">
+          <EditorCanvas
+            pieces={pieces}
+            selectedId={selectedId}
+            snapStepIn={snapStepIn}
+            showNominal={showNominal}
+            tool={tool}
+            onSelect={onSelect}
+            onMove={onMove}
+            onRotate={onRotate}
+            onPieceMenu={(id, x, y) => setMenu({ id, x, y })}
+          />
+          {menuPiece !== undefined && menu !== null && (
+            <div className="editor-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const field = event.currentTarget.elements.namedItem("length");
+                  commitLength(field instanceof HTMLInputElement ? field.value : "");
+                }}
+              >
+                <label>
+                  Length (in)
+                  <input
+                    name="length"
+                    inputMode="decimal"
+                    aria-label="Length (in)"
+                    value={lengthShown}
+                    onChange={(event) => setLengthDraft(event.target.value)}
+                    onBlur={(event) => commitLength(event.currentTarget.value)}
+                  />
+                </label>
+              </form>
+              <label>
+                Material
+                <PieceMaterialSelect
+                  materialId={menuPiece.materialId}
+                  materials={materials}
+                  materialsFailed={materialsFailure !== null}
+                  onChange={(materialId) => {
+                    edit({ type: "set-material", id: menuPiece.id, materialId });
+                    setMenu(null);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  edit({ type: "delete-piece", id: menuPiece.id });
+                  setSelectedId(null);
                   setMenu(null);
                 }}
               >
-                {materials.every((item) => item.id !== menuPiece.materialId) && (
-                  <option value={menuPiece.materialId}>Missing material</option>
-                )}
-                {materials.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-        {selectedMaterialMissing && (
-          <p className="editor-notice" role="alert">
-            {missingMaterialNotice(selectedPiece?.name)}
-          </p>
-        )}
+                Delete
+              </button>
+            </div>
+          )}
+          {selectedMaterialMissing && (
+            <p className="editor-notice" role="alert">
+              {missingMaterialNotice(selectedPiece?.name)}
+            </p>
+          )}
+        </div>
+        <PieceInspector
+          piece={selectedPiece}
+          materials={materials}
+          materialsFailed={materialsFailure !== null}
+          onEdit={edit}
+        />
       </div>
     </main>
   );

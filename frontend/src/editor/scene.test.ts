@@ -69,6 +69,15 @@ describe("scenePieces", () => {
     expect(piece!.box).toEqual({ kind: "sized", solid: [48.125, 1.5, 3.5], nominal: [48.125, 2, 4] });
   });
 
+  it("uses the finished section instead of the material size", () => {
+    const [piece] = scenePieces(
+      documentWith(pieceWith({ section: { thicknessIn: 3, widthIn: 7 }, roughCut: true })),
+      [twoByFour],
+    );
+
+    expect(piece!.box).toEqual({ kind: "sized", solid: [48.125, 3, 7], nominal: [48.125, 3, 7] });
+  });
+
   it("gives a rough-cut 2x4 a 1.75 by 3.5 solid and the same nominal box", () => {
     const [piece] = scenePieces(documentWith(pieceWith({ roughCut: true })), [twoByFour]);
 

@@ -34,19 +34,33 @@ func cutlistJob(in OptimizeInput) (cutlist.Job, error) {
 	if err != nil {
 		return cutlist.Job{}, err
 	}
-	demands := make([]cutlist.Piece, len(in.Document.pieces))
-	for i, p := range in.Document.pieces {
+	byMaterial := make(map[string]cutlist.Material, len(materials))
+	for _, item := range materials {
+		byMaterial[item.ID] = item
+	}
+	demands := make([]cutlist.Piece, 0, len(in.Document.pieces))
+	for _, p := range in.Document.pieces {
 		length, err := solver.ParseLength(string(p.lengthIn))
 		if err != nil {
 			return cutlist.Job{}, err
 		}
-		demands[i] = cutlist.Piece{
+		count := 1
+		if p.section != nil {
+			count, err = boardsForSection(p, byMaterial[p.materialID], basis)
+			if err != nil {
+				return cutlist.Job{}, err
+			}
+		}
+		one := cutlist.Piece{
 			ID:          p.id,
 			Material:    p.materialID,
 			Length:      length,
 			RoughCut:    p.roughCut,
 			Continuous:  p.continuity.x,
 			SpliceWaste: joints[p.id],
+		}
+		for range count {
+			demands = append(demands, one)
 		}
 	}
 	stock := make([]cutlist.Offer, 0, len(in.prices))
@@ -72,6 +86,34 @@ func cutlistJob(in OptimizeInput) (cutlist.Job, error) {
 		Demands:   demands,
 		Stock:     stock,
 	}, nil
+}
+
+// A section piece becomes one demand per stock board that fills it.
+// continuity.y false allows more than one board through the thickness.
+// continuity.z false allows more than one board across the width.
+func boardsForSection(p piece, material cutlist.Material, basis cutlist.Basis) (int, error) {
+	stock, err := material.Section(basis, p.roughCut)
+	if err != nil {
+		return 0, err
+	}
+	thickness, err := solver.ParseLength(string(p.section.thickness))
+	if err != nil {
+		return 0, err
+	}
+	width, err := solver.ParseLength(string(p.section.width))
+	if err != nil {
+		return 0, err
+	}
+	count := cutlist.BoardsInSection(
+		cutlist.Size{Thickness: thickness, Width: width},
+		cutlist.Size{Thickness: stock.Thickness(), Width: stock.Width()},
+		!p.continuity.y,
+		!p.continuity.z,
+	)
+	if count == 0 {
+		return 0, cutlist.ErrInfeasible
+	}
+	return count, nil
 }
 
 func cutlistMaterial(m Material) (cutlist.Material, error) {

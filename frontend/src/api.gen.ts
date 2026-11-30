@@ -429,6 +429,7 @@ export interface components {
             roughCut: boolean;
             /** @description Exact inch length. The numeric value stays exact. An exponent form can come back as a plain decimal. */
             lengthIn: number;
+            section?: components["schemas"]["PieceSection"];
             continuity: components["schemas"]["DesignContinuity"];
             transform: components["schemas"]["DesignTransform"];
         };
@@ -449,10 +450,18 @@ export interface components {
             roughCut: boolean;
             /** @description Exact inch length. The numeric value stays exact. An exponent form can come back as a plain decimal. */
             lengthIn: number;
+            section?: components["schemas"]["PieceSection"];
             continuity: components["schemas"]["DesignContinuity"];
             transform: components["schemas"]["DesignTransform"];
         };
-        /** @description One flag per local axis of the piece, before rotationDeg. Local x is the length axis. lengthIn measures local x. When x is true, the length is one demand from one board. When x is false, the optimizer can cut the length from more than one board. v1 reads x only. v1 stores y and z and does not read them. The material sets the thickness and the width. */
+        /** @description Finished size of a piece that is not one board. Local Y is thicknessIn. Local Z is widthIn. The material is the lumber this size is made from. Absent on a piece that uses the material size. */
+        PieceSection: {
+            /** @description Exact inches. The numeric value stays exact. */
+            thicknessIn: number;
+            /** @description Exact inches. The numeric value stays exact. */
+            widthIn: number;
+        };
+        /** @description One flag per local axis, before rotationDeg. Local x is the length. When x is true, the length stays on one board. When x is false, the length can come from more than one board. On a piece with section, y and z use the same rule for thickness and width. On a piece without section, y and z are stored and the material size is one board. */
         DesignContinuity: {
             x: boolean;
             y: boolean;

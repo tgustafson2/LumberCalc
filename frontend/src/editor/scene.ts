@@ -30,7 +30,8 @@ const placeholderSection: CrossSection = { thicknessIn: 1, widthIn: 1 };
 
 /**
  * Does not change the document. Each box keeps the exact lengthIn of its piece.
- * The solid size comes from the material and roughCut only. dimensionBasis is not an input.
+ * A piece with section uses that finished size. Any other piece uses the material and roughCut.
+ * dimensionBasis is not an input.
  */
 export function scenePieces(document: DesignDocument, materials: readonly Material[]): readonly ScenePiece[] {
   const materialsById = new Map<string, Material>(materials.map((material) => [material.id, material]));
@@ -48,6 +49,13 @@ export function scenePieces(document: DesignDocument, materials: readonly Materi
 }
 
 function pieceBox(piece: DesignPiece, material: Material | undefined): PieceBox {
+  if (piece.section !== undefined) {
+    const section = { thicknessIn: piece.section.thicknessIn, widthIn: piece.section.widthIn };
+    if (material === undefined) {
+      return { kind: "missing-material", solid: box(piece.lengthIn, section), materialId: piece.materialId };
+    }
+    return { kind: "sized", solid: box(piece.lengthIn, section), nominal: box(piece.lengthIn, section) };
+  }
   if (material === undefined) {
     return {
       kind: "missing-material",
